@@ -4,18 +4,31 @@ services:
     name: n-ms
     runtime: node
     plan: free
+    region: frankfurt
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # Постоянное хранение: переписка и файлы сохраняются в Postgres
+      - key: DATABASE_URL
+        fromDatabase:
+          name: n-ms-db
+          property: connectionString
       # Подтверждение почты (необязательно). Без этих ключей регистрация работает без кода.
       - key: RESEND_API_KEY
         sync: false
       - key: MAIL_FROM
         sync: false
-    # На платном тарифе можно подключить диск, чтобы история не пропадала при перезапуске:
+databases:
+  - name: n-ms-db
+    plan: free
+    region: frankfurt
+    databaseName: nms
+    user: nms
+
+# (альтернатива) На платном тарифе можно подключить диск, чтобы история не пропадала при перезапуске:
     # disk:
     #   name: nms-data
     #   mountPath: /var/data

@@ -2,16 +2,19 @@
   "name": "n-ms",
   "version": "1.0.0",
   "description": "Н-Мс — мессенджер с регистрацией по почте",
-  "main": "server/index.js",
+  "main": "server/start.js",
   "private": true,
   "scripts": {
-    "start": "node --no-warnings server/index.js",
-    "dev": "node --no-warnings --watch server/index.js"
+    "start": "node --no-warnings server/start.js",
+    "dev": "node --no-warnings --watch server/start.js"
   },
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "dependencies": {
     "express": "^5.1.0",
     "nodemailer": "^7.0.0",
+    "pg": "^8.23.1",
     "socket.io": "^4.8.1"
   }
 }

@@ -142,12 +142,16 @@ function q(sql) {
 }
 const get = (sql, ...a) => q(sql).get(...a);
 const all = (sql, ...a) => q(sql).all(...a);
-const run = (sql, ...a) => q(sql).run(...a);
+const persist = require('./persist');
+const run = (sql, ...a) => { const r = q(sql).run(...a); persist.markDirty(); return r; };
 
 function tx(fn) {
+  persist.markDirty();
   db.exec('BEGIN');
   try { const r = fn(); db.exec('COMMIT'); return r; }
   catch (e) { db.exec('ROLLBACK'); throw e; }
 }
+
+persist.attach(db, DATA_DIR);
 
 module.exports = { db, get, all, run, tx, DATA_DIR, newPublicId };

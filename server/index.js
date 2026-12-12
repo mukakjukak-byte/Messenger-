@@ -7,6 +7,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const { get, all, run, tx, DATA_DIR, newPublicId } = require('./db');
 const mail = require('./mail');
+const persist = require('./persist');
 
 const PORT = process.env.PORT || 3000;
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -591,9 +592,20 @@ app.post('/api/upload', auth, express.raw({ type: () => true, limit: MAX_UPLOAD 
   const ext = (path.extname(original).toLowerCase().match(/^\.[a-z0-9]{1,8}$/) || [''])[0];
   const name = `${crypto.randomBytes(12).toString('hex')}${ext}`;
   fs.writeFileSync(path.join(UPLOAD_DIR, name), req.body);
+  await persist.saveFile(name, req.body);
   return { url: `/uploads/${name}`, name: original.slice(0, 200), size: req.body.length };
 }));
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '30d', immutable: true }));
+// Файла нет на диске (сервер перезапускался) — достаём из Postgres
+app.get('/uploads/:name', wrap(async (req, res) => {
+  const name = req.params.name;
+  if (!/^[a-f0-9]{24}(\.[a-z0-9]{1,8})?$/.test(name)) fail(404, 'Файл не найден');
+  const data = await persist.loadFile(name);
+  if (!data) fail(404, 'Файл не найден');
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), data);
+  res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
+  res.type(path.extname(name) || 'application/octet-stream').send(data);
+}));
 
 app.get('/health', (_req, res) => res.send('ok'));
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: '1h' }));
@@ -746,6 +758,7 @@ io.on('connection', (socket) => {
 server.listen(PORT, () => {
   console.log(`Н-Мс запущен: http://localhost:${PORT}`);
   console.log(mail.enabled ? 'Подтверждение почты: включено (SMTP)' : 'Подтверждение почты: выключено (SMTP не настроен)');
+  console.log(persist.enabled ? 'Хранилище: Postgres — переписка и файлы сохраняются между перезапусками' : 'Хранилище: только локальный диск (DATABASE_URL не задан)');
   startKeepAlive();
 });
 
