@@ -5,3 +5,4 @@ mobile/www/
 mobile/node_modules/
 *.apk
 .env
+*.log
