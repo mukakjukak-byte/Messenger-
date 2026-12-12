@@ -746,4 +746,24 @@ io.on('connection', (socket) => {
 server.listen(PORT, () => {
   console.log(`Н-Мс запущен: http://localhost:${PORT}`);
   console.log(mail.enabled ? 'Подтверждение почты: включено (SMTP)' : 'Подтверждение почты: выключено (SMTP не настроен)');
+  startKeepAlive();
 });
+
+// Чтобы бесплатный Render не усыплял сервер (он засыпает после 15 минут без запросов),
+// сервер каждые 10 минут сам обращается к своему публичному адресу.
+function startKeepAlive() {
+  const url = process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL;
+  if (!url || process.env.KEEP_ALIVE === 'off') return;
+  const every = Number(process.env.KEEP_ALIVE_MINUTES || 10) * 60 * 1000;
+  let fails = 0;
+  const ping = async () => {
+    try {
+      const r = await fetch(`${url.replace(/\/$/, '')}/health?keepalive=1`, { signal: AbortSignal.timeout(30000) });
+      if (fails) console.log(`Keep-alive: снова на связи (${r.status})`);
+      fails = 0;
+    } catch (e) { if (++fails <= 3) console.log('Keep-alive: не удалось достучаться —', e.message); }
+  };
+  setInterval(ping, every).unref();
+  setTimeout(ping, 60 * 1000).unref();
+  console.log(`Keep-alive: пинг ${url} каждые ${every / 60000} мин — сервер не будет засыпать`);
+}

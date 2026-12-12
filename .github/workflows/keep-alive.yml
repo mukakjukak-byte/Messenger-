@@ -1,0 +1,21 @@
+name: Не давать серверу уснуть
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'   # каждые 10 минут (GitHub может запускать с задержкой)
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Пинг сервера Н-Мс
+        env:
+          SERVER_URL: ${{ vars.SERVER_URL || 'https://n-ms.onrender.com' }}
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 "${SERVER_URL%/}/health?keepalive=gh") && [ "$code" = "200" ] && { echo "Сервер отвечает: $code"; exit 0; }
+            echo "Попытка $i: $code"; sleep 10
+          done
+          echo "Сервер не ответил"; exit 1
