@@ -1,0 +1,87 @@
+name: Сборка APK
+
+on:
+  push:
+    branches: [main, master, 'claude/**']
+    paths: ['public/**', 'mobile/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Адрес сервера Н-Мс на Render (например, https://n-ms.onrender.com)'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Адрес сервера: из ручного запуска → из переменной репозитория SERVER_URL → по умолчанию
+      SERVER_URL: ${{ inputs.server_url || vars.SERVER_URL || 'https://n-ms.onrender.com' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Подготовка веб-части
+        run: |
+          rm -rf mobile/www
+          cp -r public mobile/www
+          echo "window.NMS_SERVER = '${SERVER_URL%/}';" > mobile/www/config.js
+          echo "Сервер: ${SERVER_URL}"
+
+      - name: Установка Capacitor
+        working-directory: mobile
+        run: npm install --no-audit --no-fund
+
+      - name: Создание Android-проекта
+        working-directory: mobile
+        run: |
+          npx cap add android
+          npx capacitor-assets generate --android
+          npx cap sync android
+
+      - name: Разрешения (микрофон, уведомления, файлы)
+        working-directory: mobile/android/app/src/main
+        run: |
+          for perm in RECORD_AUDIO MODIFY_AUDIO_SETTINGS POST_NOTIFICATIONS VIBRATE READ_MEDIA_IMAGES READ_MEDIA_VIDEO; do
+            grep -q "android.permission.$perm" AndroidManifest.xml || \
+              sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$perm\" />\n</manifest>#" AndroidManifest.xml
+          done
+          cat AndroidManifest.xml
+
+      - name: Сборка APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          mkdir -p ../../dist
+          cp app/build/outputs/apk/debug/app-debug.apk ../../dist/N-Ms.apk
+
+      - name: Загрузка APK в артефакты
+        uses: actions/upload-artifact@v4
+        with:
+          name: N-Ms-apk
+          path: dist/N-Ms.apk
+
+      - name: Публикация в релизы
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Н-Мс APK №${{ github.run_number }}
+          body: |
+            Android-приложение мессенджера **Н-Мс**.
+            Сервер: ${{ env.SERVER_URL }}
+            Скачайте `N-Ms.apk`, откройте на телефоне и разрешите установку из неизвестных источников.
+          files: dist/N-Ms.apk
+          prerelease: ${{ !contains(fromJSON('["refs/heads/main","refs/heads/master"]'), github.ref) }}

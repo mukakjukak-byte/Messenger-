@@ -1,0 +1,13 @@
+{
+  "appId": "com.nms.messenger",
+  "appName": "Н-Мс",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#0e1621"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#4a8cff"
+    }
+  }
+}

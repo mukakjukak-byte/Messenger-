@@ -1,0 +1,128 @@
+// База данных Н-Мс (встроенный SQLite из Node.js)
+const path = require('path');
+const fs = require('fs');
+const { DatabaseSync } = require('node:sqlite');
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+fs.mkdirSync(path.join(DATA_DIR, 'uploads'), { recursive: true });
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'nms.db'));
+db.exec(`
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  username TEXT UNIQUE COLLATE NOCASE,
+  bio TEXT DEFAULT '',
+  avatar TEXT,
+  color INTEGER DEFAULT 0,
+  verified INTEGER DEFAULT 0,
+  last_seen INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_codes (
+  email TEXT NOT NULL COLLATE NOCASE,
+  purpose TEXT NOT NULL,
+  code TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  attempts INTEGER DEFAULT 0,
+  PRIMARY KEY (email, purpose)
+);
+
+CREATE TABLE IF NOT EXISTS chats (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL,            -- private | group | channel | saved
+  title TEXT,
+  description TEXT DEFAULT '',
+  avatar TEXT,
+  color INTEGER DEFAULT 0,
+  created_by INTEGER REFERENCES users(id),
+  private_key TEXT UNIQUE,       -- "minId:maxId" для личных чатов
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_members (
+  chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT DEFAULT 'member',    -- owner | admin | member
+  last_read_id INTEGER DEFAULT 0,
+  pinned INTEGER DEFAULT 0,
+  muted INTEGER DEFAULT 0,
+  archived INTEGER DEFAULT 0,
+  joined_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id),
+  type TEXT NOT NULL DEFAULT 'text', -- text | image | video | file | voice | sticker | system
+  text TEXT DEFAULT '',
+  file_url TEXT,
+  file_name TEXT,
+  file_size INTEGER,
+  duration REAL,
+  reply_to INTEGER,
+  forwarded_from TEXT,
+  edited_at INTEGER,
+  deleted INTEGER DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, id);
+
+CREATE TABLE IF NOT EXISTS reactions (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL,
+  PRIMARY KEY (message_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS pinned_messages (
+  chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  PRIMARY KEY (chat_id, message_id)
+);
+
+CREATE TABLE IF NOT EXISTS contacts (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  contact_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, contact_id)
+);
+
+CREATE TABLE IF NOT EXISTS blocks (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, blocked_id)
+);
+`);
+
+// Кэш подготовленных запросов
+const cache = new Map();
+function q(sql) {
+  let st = cache.get(sql);
+  if (!st) { st = db.prepare(sql); cache.set(sql, st); }
+  return st;
+}
+const get = (sql, ...a) => q(sql).get(...a);
+const all = (sql, ...a) => q(sql).all(...a);
+const run = (sql, ...a) => q(sql).run(...a);
+
+function tx(fn) {
+  db.exec('BEGIN');
+  try { const r = fn(); db.exec('COMMIT'); return r; }
+  catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+module.exports = { db, get, all, run, tx, DATA_DIR };

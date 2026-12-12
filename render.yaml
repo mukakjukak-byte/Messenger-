@@ -1,0 +1,23 @@
+# Blueprint для Render: New → Blueprint → выберите этот репозиторий
+services:
+  - type: web
+    name: n-ms
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Подтверждение почты (необязательно). Без этих ключей регистрация работает без кода.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+    # На платном тарифе можно подключить диск, чтобы история не пропадала при перезапуске:
+    # disk:
+    #   name: nms-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    # и добавить envVar DATA_DIR=/var/data
