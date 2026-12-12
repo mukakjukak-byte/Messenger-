@@ -21,7 +21,7 @@ mf = os.path.join(main, 'AndroidManifest.xml')
 s = open(mf, encoding='utf-8').read()
 perms = ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'POST_NOTIFICATIONS', 'VIBRATE', 'READ_MEDIA_IMAGES',
          'READ_MEDIA_VIDEO', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_REMOTE_MESSAGING',
-         'RECEIVE_BOOT_COMPLETED', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'WAKE_LOCK']
+         'RECEIVE_BOOT_COMPLETED', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'WAKE_LOCK', 'CAMERA']
 for p in perms:
     if f'android.permission.{p}"' not in s:
         s = s.replace('</manifest>', f'    <uses-permission android:name="android.permission.{p}" />\n</manifest>')
@@ -35,6 +35,15 @@ comp = '''
             </intent-filter>
         </receiver>
     </application>'''
+# камера необязательна (звонки и кружки), а для голоса нужны службы распознавания и озвучки
+if 'android.hardware.camera' not in s:
+    s = s.replace('<application', '<uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application', 1)
+if '<queries>' not in s:
+    s = s.replace('<application', '''<queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
+    <application''', 1)
 if 'NmsPushService' not in s:
     s = s.replace('</application>', comp.lstrip('\n'), 1)
 open(mf, 'w', encoding='utf-8').write(s)

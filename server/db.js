@@ -29,6 +29,47 @@ function CREATE_EXTRA() {
     created_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+  // v6: опросы, исчезающие сообщения, статусы, опыт, истории, звонки
+  const addCol = (table, col, def) => {
+    const have = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+    if (!have.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  };
+  addCol('messages', 'meta', 'TEXT');
+  addCol('messages', 'expires_at', 'INTEGER');
+  addCol('chats', 'ttl', 'INTEGER DEFAULT 0');
+  addCol('users', 'status_emoji', 'TEXT');
+  addCol('users', 'status_text', 'TEXT');
+  addCol('users', 'xp', 'INTEGER DEFAULT 0');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at) WHERE expires_at IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS poll_votes (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    option INTEGER NOT NULL,
+    PRIMARY KEY (message_id, user_id, option)
+  );
+  CREATE TABLE IF NOT EXISTS stories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    file_url TEXT,
+    text TEXT DEFAULT '',
+    color INTEGER DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS story_views (
+    story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    emoji TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (story_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS achievements (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, code)
+  );`);
   for (const u of db.prepare('SELECT id FROM users WHERE public_id IS NULL').all()) {
     db.prepare('UPDATE users SET public_id = ? WHERE id = ?').run(newPublicId(), u.id);
   }

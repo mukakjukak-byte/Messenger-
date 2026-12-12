@@ -23,9 +23,19 @@ function preview(m) {
     case 'file': return `📎 ${m.file_name || 'Файл'}`;
     case 'voice': return '🎤 Голосовое сообщение';
     case 'sticker': return `${t} Стикер`;
+    case 'circle': return '⭕ Видеосообщение';
+    case 'poll': return `📊 Опрос: ${t}`;
+    case 'call': {
+      let meta = {}; try { meta = JSON.parse(m.meta || '{}'); } catch { /* ignore */ }
+      return `${meta.video ? '📹' : '📞'} Пропущенный ${meta.video ? 'видеозвонок' : 'звонок'}`;
+    }
     default: return t.length > 180 ? `${t.slice(0, 180)}…` : t;
   }
 }
+
+// звонки уведомляем, только если звонок пропущен
+const MISSED_ONLY = `(m.type != 'call' OR m.meta LIKE '%"status":"missed"%' OR m.meta LIKE '%"status":"cancelled"%')`;
+const isMissedOrNotCall = (m) => m.type !== 'call' || /"status":"(missed|cancelled)"/.test(m.meta || '');
 
 // Ожидающие long-poll запросы: userId -> Set(resolve)
 const waiters = new Map();
@@ -44,7 +54,7 @@ function pending(userId, after) {
     JOIN chats c ON c.id = m.chat_id
     LEFT JOIN users u ON u.id = m.user_id
     WHERE m.id > ? AND m.id > cm.last_read_id AND cm.muted = 0
-      AND m.user_id IS NOT NULL AND m.user_id != ? AND m.deleted = 0
+      AND m.user_id IS NOT NULL AND m.user_id != ? AND m.deleted = 0 AND ${MISSED_ONLY}
     ORDER BY m.id ASC LIMIT 30`, userId, after, userId);
   return rows.map((m) => item(m));
 }
@@ -105,7 +115,7 @@ async function webPush(userId, payload) {
 function onMessage(messageId, isOnline) {
   const m = get(`SELECT m.*, c.type AS chat_type, c.title AS chat_title, u.name AS author
     FROM messages m JOIN chats c ON c.id = m.chat_id LEFT JOIN users u ON u.id = m.user_id WHERE m.id = ?`, messageId);
-  if (!m || !m.user_id || m.type === 'system') return;
+  if (!m || !m.user_id || m.type === 'system' || !isMissedOrNotCall(m)) return;
   const members = all('SELECT user_id FROM chat_members WHERE chat_id = ? AND user_id != ? AND muted = 0', m.chat_id, m.user_id);
   for (const { user_id: uid } of members) {
     wake(uid);

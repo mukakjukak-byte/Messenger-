@@ -35,7 +35,7 @@ jobs:
         run: |
           rm -rf mobile/www
           cp -r public mobile/www
-          echo "window.NMS_SERVER = '${SERVER_URL%/}';" > mobile/www/config.js
+          echo "window.NMS_SERVER = '${SERVER_URL%/}'; window.NMS_BUILD = ${{ github.run_number }};" > mobile/www/config.js
           echo "Сервер: ${SERVER_URL}"
 
       - name: Установка Capacitor

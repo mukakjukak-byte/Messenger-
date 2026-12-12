@@ -11,6 +11,7 @@ const persist = require('./persist');
 const notify = require('./notify');
 const EFFECTS = ['confetti', 'hearts', 'fireworks', 'snow', 'fire', 'balloons', 'stars'];
 const assistant = require('./assistant');
+const extras = require('./extras');
 
 const PORT = process.env.PORT || 3000;
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -56,6 +57,8 @@ function publicUser(u) {
     avatar: u.avatar, color: u.color,
     online: online.has(u.id) || u.id === assistant.BOT_ID(), lastSeen: u.last_seen,
     bot: u.id === assistant.BOT_ID() || undefined,
+    statusEmoji: u.status_emoji || null, statusText: u.status_text || null,
+    level: extras.level(u.xp).level, xp: u.xp || 0,
   };
 }
 const me = (u) => ({ ...publicUser(u), email: u.email });
@@ -114,6 +117,9 @@ function messageView(m) {
     replyTo: reply, forwardedFrom: m.forwarded_from,
     editedAt: m.edited_at, deleted: !!m.deleted, createdAt: m.created_at,
     effect: m.deleted ? null : (m.effect || null),
+    meta: m.deleted || m.type === 'poll' ? null : extras.parseMeta(m),
+    poll: m.type === 'poll' && !m.deleted ? extras.pollView(m) : undefined,
+    expiresAt: m.expires_at || null,
     reactions,
   };
 }
@@ -134,7 +140,7 @@ function chatView(chatId, userId) {
     avatar: c.avatar, color: c.color, createdBy: c.created_by, createdAt: c.created_at,
     role: mem.role, pinned: !!mem.pinned, muted: !!mem.muted, archived: !!mem.archived,
     lastReadId: mem.last_read_id, othersReadId: othersRead,
-    unread, membersCount: count,
+    unread, membersCount: count, ttl: c.ttl || 0,
     lastMessage: last ? messageView(last) : null,
   };
   if (last && last.user_id) view.lastMessage.authorName = get('SELECT name FROM users WHERE id = ?', last.user_id)?.name;
@@ -154,11 +160,13 @@ function emitChatUpdate(chatId) {
 }
 
 function createMessage(chatId, userId, data) {
-  const r = run(`INSERT INTO messages (chat_id, user_id, type, text, file_url, file_name, file_size, duration, reply_to, forwarded_from, effect, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-  chatId, userId, data.type || 'text', data.text || '', data.fileUrl || null, data.fileName || null,
+  const type = data.type || 'text';
+  const r = run(`INSERT INTO messages (chat_id, user_id, type, text, file_url, file_name, file_size, duration, reply_to, forwarded_from, effect, meta, expires_at, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  chatId, userId, type, data.text || '', data.fileUrl || null, data.fileName || null,
   data.fileSize || null, data.duration || null, data.replyTo || null, data.forwardedFrom || null,
-  EFFECTS.includes(data.effect) ? data.effect : null, now());
+  EFFECTS.includes(data.effect) ? data.effect : null, data.meta ? JSON.stringify(data.meta) : null,
+  extras.expiresFor(chatId, type), now());
   const id = Number(r.lastInsertRowid);
   if (userId) run('UPDATE chat_members SET last_read_id = ?, archived = 0 WHERE chat_id = ? AND user_id = ?', id, chatId, userId);
   const msg = messageView(get('SELECT * FROM messages WHERE id = ?', id));
@@ -168,6 +176,7 @@ function createMessage(chatId, userId, data) {
   emitChatUpdate(chatId);
   try { notify.onMessage(id, (uid) => online.has(uid)); } catch (e) { console.error('notify', e); }
   if (userId && userId !== assistant.BOT_ID()) setImmediate(() => { try { assistant.onMessage(msg); } catch (e) { console.error('assistant', e); } });
+  try { extras.afterMessage(msg); } catch (e) { console.error('xp', e); }
   return msg;
 }
 const systemMessage = (chatId, text) => createMessage(chatId, null, { type: 'system', text });
@@ -327,7 +336,9 @@ app.patch('/api/me', auth, wrap(async (req) => {
   if (username && get('SELECT 1 FROM users WHERE username = ? AND id != ?', username, u.id)) fail(409, 'Этот юзернейм занят');
   const bio = b.bio !== undefined ? clean(b.bio, 200) : u.bio;
   const avatar = b.avatar !== undefined ? (b.avatar ? clean(b.avatar, 300) : null) : u.avatar;
-  run('UPDATE users SET name = ?, username = ?, bio = ?, avatar = ? WHERE id = ?', name, username, bio, avatar, u.id);
+  const statusEmoji = b.statusEmoji !== undefined ? (clean(b.statusEmoji, 16) || null) : u.status_emoji;
+  const statusText = b.statusText !== undefined ? (clean(b.statusText, 70) || null) : u.status_text;
+  run('UPDATE users SET name = ?, username = ?, bio = ?, avatar = ?, status_emoji = ?, status_text = ? WHERE id = ?', name, username, bio, avatar, statusEmoji, statusText, u.id);
   const fresh = userById(u.id);
   broadcastUser(fresh);
   return me(fresh);
@@ -392,6 +403,10 @@ function makeFriends(a, b) {
   run('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)', a, b, b, a);
   run('INSERT OR IGNORE INTO contacts (user_id, contact_id) VALUES (?,?)', a, b);
   run('INSERT OR IGNORE INTO contacts (user_id, contact_id) VALUES (?,?)', b, a);
+  try { extras.afterFriends(a, b); } catch (e) { console.error('xp', e); }
+}
+function friendIds(uid) {
+  return all('SELECT a.contact_id AS id FROM contacts a JOIN contacts b ON b.user_id = a.contact_id AND b.contact_id = a.user_id WHERE a.user_id = ?', uid).map((r) => r.id);
 }
 
 app.get('/api/friends', auth, wrap(async (req) => friendsData(req.user.id)));
@@ -640,6 +655,11 @@ app.get('/uploads/:name', wrap(async (req, res) => {
   res.type(path.extname(name) || 'application/octet-stream').send(data);
 }));
 
+extras.init({
+  app, io, auth, wrap, fail, clean, limit, createMessage, emitChatUpdate, messageView, publicUser, userById,
+  isMember, memberIds, broadcastUser, systemMessage, requireAdmin, friendIds, assistant, botId: () => assistant.BOT_ID(),
+});
+
 app.get('/health', (_req, res) => res.send('ok'));
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: '1h' }));
 app.get(/^\/(?!api|uploads|socket\.io).*/, (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
@@ -663,6 +683,7 @@ io.on('connection', (socket) => {
   for (const r of all('SELECT chat_id FROM chat_members WHERE user_id = ?', uid)) socket.join(`chat:${r.chat_id}`);
   online.set(uid, (online.get(uid) || 0) + 1);
   if (online.get(uid) === 1) broadcastUser(userById(uid));
+  extras.onSocket(socket);
 
   const ack = (cb, fn) => {
     try { const r = fn(); if (typeof cb === 'function') cb({ ok: true, ...r }); }
@@ -683,23 +704,24 @@ io.on('connection', (socket) => {
       if (get('SELECT 1 FROM blocks WHERE user_id = ? AND blocked_id = ?', peer, uid)) fail(403, 'Пользователь ограничил сообщения');
       if (get('SELECT 1 FROM blocks WHERE user_id = ? AND blocked_id = ?', uid, peer)) fail(403, 'Вы заблокировали пользователя');
     }
-    const type = ['text', 'image', 'video', 'file', 'voice', 'sticker'].includes(d.type) ? d.type : 'text';
+    const type = ['text', 'image', 'video', 'file', 'voice', 'sticker', 'poll', 'circle'].includes(d.type) ? d.type : 'text';
     const text = clean(d.text, 4096);
     if (type === 'text' && !text) fail(400, 'Пустое сообщение');
     const fileUrl = d.fileUrl && /^\/uploads\/[a-f0-9]{24}(\.[a-z0-9]{1,8})?$/.test(d.fileUrl) ? d.fileUrl : null;
-    if (['image', 'video', 'file', 'voice'].includes(type) && !fileUrl) fail(400, 'Файл не найден');
+    if (['image', 'video', 'file', 'voice', 'circle'].includes(type) && !fileUrl) fail(400, 'Файл не найден');
+    const meta = type === 'poll' ? extras.pollMeta(d, clean) : null;
     const replyTo = d.replyTo && get('SELECT id FROM messages WHERE id = ? AND chat_id = ?', Number(d.replyTo), chatId) ? Number(d.replyTo) : null;
     const msg = createMessage(chatId, uid, {
       type, text, fileUrl, fileName: clean(d.fileName, 200) || null, fileSize: Number(d.fileSize) || null,
       duration: Number(d.duration) || null, replyTo, forwardedFrom: clean(d.forwardedFrom, 64) || null,
-      effect: d.effect,
+      effect: d.effect, meta,
     });
     return { message: msg };
   }));
 
   socket.on('message:forward', (d = {}, cb) => ack(cb, () => {
     const src = get('SELECT * FROM messages WHERE id = ?', Number(d.messageId));
-    if (!src || src.deleted || !isMember(src.chat_id, uid)) fail(404, 'Сообщение не найдено');
+    if (!src || src.deleted || !isMember(src.chat_id, uid) || src.type === 'call') fail(404, 'Сообщение не найдено');
     const targetId = Number(d.chatId);
     const target = get('SELECT type FROM chats WHERE id = ?', targetId);
     const role = get('SELECT role FROM chat_members WHERE chat_id = ? AND user_id = ?', targetId, uid)?.role;
@@ -708,7 +730,7 @@ io.on('connection', (socket) => {
     const author = src.forwarded_from || (src.user_id ? userById(src.user_id)?.name : null) || 'Н-Мс';
     createMessage(targetId, uid, {
       type: src.type, text: src.text, fileUrl: src.file_url, fileName: src.file_name, fileSize: src.file_size,
-      duration: src.duration, forwardedFrom: author,
+      duration: src.duration, forwardedFrom: author, meta: extras.parseMeta(src),
     });
     return {};
   }));
