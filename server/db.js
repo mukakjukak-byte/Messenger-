@@ -7,6 +7,29 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 fs.mkdirSync(path.join(DATA_DIR, 'uploads'), { recursive: true });
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'nms.db'));
+
+// Миграции: публичный ID пользователя и заявки в друзья
+function CREATE_EXTRA() {
+  const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!cols.includes('public_id')) db.exec('ALTER TABLE users ADD COLUMN public_id TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_public_id ON users(public_id);
+  CREATE TABLE IF NOT EXISTS friend_requests (
+    from_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    to_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (from_id, to_id)
+  );`);
+  for (const u of db.prepare('SELECT id FROM users WHERE public_id IS NULL').all()) {
+    db.prepare('UPDATE users SET public_id = ? WHERE id = ?').run(newPublicId(), u.id);
+  }
+}
+// ID вида 482190 — 6 цифр, уникальный
+function newPublicId() {
+  for (;;) {
+    const id = String(require('crypto').randomInt(100000, 1000000));
+    if (!db.prepare('SELECT 1 FROM users WHERE public_id = ?').get(id)) return id;
+  }
+}
 db.exec(`
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -108,6 +131,8 @@ CREATE TABLE IF NOT EXISTS blocks (
 );
 `);
 
+CREATE_EXTRA();
+
 // Кэш подготовленных запросов
 const cache = new Map();
 function q(sql) {
@@ -125,4 +150,4 @@ function tx(fn) {
   catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
-module.exports = { db, get, all, run, tx, DATA_DIR };
+module.exports = { db, get, all, run, tx, DATA_DIR, newPublicId };

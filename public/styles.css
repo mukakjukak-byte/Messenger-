@@ -636,3 +636,200 @@ svg { flex-shrink: 0; }
 .bubble.big-emoji::before { display: none; }
 .bubble.big-emoji .meta { background: rgba(0, 0, 0, .4); color: #fff !important; padding: 2px 8px; border-radius: 10px; float: none; display: inline-flex; margin: 0 0 0 6px; top: -6px; }
 .bubble.big-emoji .meta svg { color: #fff !important; }
+
+/* ═══════════════════════ СТИЛЬ «РАЙОН» ═══════════════════════
+   Казань, конец 80-х: кирпич, бетон, ковёр на стене, кассетник,
+   олимпийка с полосками и надписи маркером. */
+@font-face { font-family: 'Russo One'; src: url(fonts/russo-cyr.woff2) format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; font-display: swap; }
+@font-face { font-family: 'Russo One'; src: url(fonts/russo-lat.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F; font-display: swap; }
+@font-face { font-family: 'Marck Script'; src: url(fonts/marck-cyr.woff2) format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; font-display: swap; }
+@font-face { font-family: 'Marck Script'; src: url(fonts/marck-lat.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F; font-display: swap; }
+
+[data-style="rayon"] {
+  --accent: #d2382b;
+  --accent-2: #e8702a;
+  --accent-grad: linear-gradient(135deg, #c8302a, #e0602a);
+  --gold: #e3b23c;
+  --bg: #12100d;
+  --panel: #1c1915;
+  --panel-2: #24201b;
+  --hover: #2b2620;
+  --active: #3a2a22;
+  --text: #efe6d6;
+  --text-2: #a8998a;
+  --text-3: #7a6d60;
+  --border: #0c0a08;
+  --input: #2a251f;
+  --bubble-in: #2a2520;
+  --bubble-in-text: #efe6d6;
+  --meta-in: #9b8b7a;
+  --shadow: 0 10px 40px rgba(0, 0, 0, .6);
+  --radius: 6px;
+  --hand: 'Marck Script', cursive;
+  --block: 'Russo One', var(--font);
+  color-scheme: dark;
+}
+[data-style="rayon"][data-theme="light"] {
+  --bg: #e9e1d3; --panel: #f6f0e4; --panel-2: #ece4d5; --hover: #e7decd; --active: #f0d9cf;
+  --text: #2a211a; --text-2: #75665a; --text-3: #a09080; --border: #d8cdb9; --input: #ebe2d2;
+  --bubble-in: #fffaf0; --bubble-in-text: #2a211a; --meta-in: #9b8b7a; --shadow: 0 10px 30px rgba(60, 40, 20, .2);
+  color-scheme: light;
+}
+
+/* Плёночное зерно поверх всего — как запись с VHS */
+[data-style="rayon"] body::after {
+  content: ''; position: fixed; inset: -50%; z-index: 200; pointer-events: none; opacity: .07; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: grain 1s steps(4) infinite;
+}
+@keyframes grain { 25% { transform: translate(-3%, 2%); } 50% { transform: translate(2%, -3%); } 75% { transform: translate(-2%, -2%); } }
+
+/* Шрифты */
+[data-style="rayon"] .chat-head .title, [data-style="rayon"] .modal-head h3, [data-style="rayon"] .drawer-head .n,
+[data-style="rayon"] .profile-top .pn, [data-style="rayon"] .btn, [data-style="rayon"] .folders button,
+[data-style="rayon"] .section-title, [data-style="rayon"] .tabs button, [data-style="rayon"] .date-chip,
+[data-style="rayon"] .chat-item .name, [data-style="rayon"] .id-card .id-num { font-family: var(--block); font-weight: 400; letter-spacing: .3px; }
+[data-style="rayon"] .folders button, [data-style="rayon"] .btn, [data-style="rayon"] .section-title, [data-style="rayon"] .date-chip { text-transform: uppercase; }
+[data-style="rayon"] .folders button { font-size: 12.5px; }
+
+/* Логотип — надпись баллончиком */
+[data-style="rayon"] .logo-big {
+  border-radius: 8px; transform: rotate(-4deg); background: var(--accent-grad);
+  box-shadow: 4px 4px 0 #000, 0 20px 50px rgba(200, 48, 42, .35);
+  animation: rayon-float 3.2s ease-in-out infinite;
+}
+@keyframes rayon-float { 50% { transform: rotate(-1deg) translateY(-6px); } }
+[data-style="rayon"] .logo-big::after { border-radius: 12px; border-color: rgba(227, 178, 60, .55); }
+[data-style="rayon"] .logo-big span { font-family: var(--hand); font-weight: 400; font-size: 60px; text-shadow: 3px 3px 0 rgba(0, 0, 0, .35); }
+
+/* Экран входа — кирпичная стена */
+[data-style="rayon"] .auth {
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(255, 190, 120, .22), transparent 55%),
+    radial-gradient(ellipse at 50% 50%, transparent 30%, rgba(0, 0, 0, .75) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='56'%3E%3Crect width='120' height='56' fill='%232a1510'/%3E%3Crect x='2' y='2' width='56' height='24' rx='2' fill='%23863726'/%3E%3Crect x='62' y='2' width='56' height='24' rx='2' fill='%23793021'/%3E%3Crect x='-28' y='30' width='56' height='24' rx='2' fill='%23702b1e'/%3E%3Crect x='32' y='30' width='56' height='24' rx='2' fill='%238f3c29'/%3E%3Crect x='92' y='30' width='56' height='24' rx='2' fill='%23702b1e'/%3E%3C/svg%3E") 0 0 / 120px 56px;
+}
+[data-style="rayon"] .auth .blob { display: none; }
+[data-style="rayon"] .auth-card {
+  border-radius: 6px; background: rgba(22, 19, 15, .92); border: 2px solid #3a3129;
+  box-shadow: 6px 6px 0 rgba(0, 0, 0, .6);
+}
+[data-style="rayon"] .auth-card h1 { font-family: var(--hand); font-weight: 400; font-size: 46px; color: var(--gold); transform: rotate(-3deg); text-shadow: 2px 2px 0 #000; }
+[data-style="rayon"] .auth-card .sub { font-family: var(--hand); font-size: 20px; color: var(--text); }
+[data-style="rayon"] .tabs, [data-style="rayon"] .tabs .slider, [data-style="rayon"] .tabs button { border-radius: 4px; }
+[data-style="rayon"] .field input, [data-style="rayon"] .field textarea, [data-style="rayon"] .code-inputs input { border-radius: 4px; }
+[data-style="rayon"] .btn { border-radius: 4px; box-shadow: 3px 3px 0 #000; }
+[data-style="rayon"] .btn:hover { box-shadow: 5px 5px 0 #000; transform: translate(-1px, -1px); }
+[data-style="rayon"] .btn:active { box-shadow: 1px 1px 0 #000; transform: translate(2px, 2px); }
+[data-style="rayon"] .btn.secondary { box-shadow: none; }
+
+/* Полоски «олимпийки» под шапками */
+[data-style="rayon"] .side-head, [data-style="rayon"] .chat-head { position: relative; }
+[data-style="rayon"] .chat-head::after, [data-style="rayon"] .drawer-head::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 5px; z-index: 2;
+  background: linear-gradient(#d2382b 0 2px, #efe6d6 2px 3px, #d2382b 3px 5px);
+}
+[data-style="rayon"] .drawer-head::before { top: auto; bottom: 0; }
+[data-style="rayon"] .chat-head { border-bottom: 0; }
+
+/* Сайдбар и список */
+[data-style="rayon"] .search { border-radius: 4px; }
+[data-style="rayon"] .chat-item { border-radius: 4px; }
+[data-style="rayon"] .chat-item.active { background: var(--accent-grad); box-shadow: 3px 3px 0 #000; }
+[data-style="rayon"] .folders button::after { height: 4px; border-radius: 0; background: repeating-linear-gradient(90deg, var(--accent) 0 8px, var(--gold) 8px 12px); }
+[data-style="rayon"] .badge { border-radius: 4px; background: var(--accent); box-shadow: 2px 2px 0 rgba(0, 0, 0, .5); }
+[data-style="rayon"] .badge.muted { background: var(--text-3); }
+[data-style="rayon"] .avatar { border-radius: 10px; }
+[data-style="rayon"] .avatar .dot { border-radius: 3px; background: #6fcf4a; }
+[data-style="rayon"] .fab { border-radius: 8px; box-shadow: 4px 4px 0 #000; transform: rotate(-3deg); }
+[data-style="rayon"] .fab:hover { transform: rotate(3deg) scale(1.06); }
+
+/* Фон чата — ковёр на стене */
+[data-style="rayon"] .chat-bg { background: #3b1712; animation: none; }
+[data-style="rayon"] .chat-bg::before {
+  content: ''; position: absolute; inset: 0;
+  background:
+    radial-gradient(circle at 50% 50%, #c9a04a 0 6px, transparent 7px) 0 0 / 120px 120px,
+    radial-gradient(circle at 50% 50%, transparent 0 22px, #1f3b4a 23px 27px, transparent 28px) 0 0 / 120px 120px,
+    conic-gradient(from 45deg at 50% 50%, #7a2219 0 25%, #5a1913 0 50%, #7a2219 0 75%, #5a1913 0) 0 0 / 120px 120px,
+    #6b1f17;
+  opacity: .55;
+}
+[data-style="rayon"] .chat-bg::after {
+  opacity: .5; filter: none;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%23e3b23c' stroke-opacity='.35' stroke-width='2'%3E%3Cpath d='M60 8 112 60 60 112 8 60z'/%3E%3Cpath d='M60 30 90 60 60 90 30 60z'/%3E%3C/g%3E%3C/svg%3E"),
+    linear-gradient(rgba(10, 6, 4, .55), rgba(10, 6, 4, .7));
+}
+[data-style="rayon"][data-theme="light"] .chat-bg::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%23e3b23c' stroke-opacity='.45' stroke-width='2'%3E%3Cpath d='M60 8 112 60 60 112 8 60z'/%3E%3Cpath d='M60 30 90 60 60 90 30 60z'/%3E%3C/g%3E%3C/svg%3E"), linear-gradient(rgba(255, 240, 220, .35), rgba(255, 240, 220, .45)); }
+
+/* Сообщения — как бумажки и наклейки */
+[data-style="rayon"] .bubble { border-radius: 6px; box-shadow: 2px 3px 0 rgba(0, 0, 0, .45); }
+[data-style="rayon"] .in .bubble, [data-style="rayon"] .msg-row:not(.first).in .bubble, [data-style="rayon"] .msg-row:not(.last).in .bubble { border-radius: 6px; }
+[data-style="rayon"] .out .bubble, [data-style="rayon"] .msg-row:not(.first).out .bubble { border-radius: 6px; background: var(--accent-grad); }
+[data-style="rayon"] .msg-row.last.in .bubble::before { background: radial-gradient(circle at 0 0, transparent 11px, var(--bubble-in) 12px); }
+[data-style="rayon"] .msg-row.last.out .bubble::before { background: radial-gradient(circle at 100% 0, transparent 11px, #e0602a 12px); }
+[data-style="rayon"] .msg-row.anim { animation: rayon-slap .45s var(--spring) both; }
+@keyframes rayon-slap { 0% { opacity: 0; transform: translateY(16px) rotate(-3deg) scale(.9); } 60% { transform: rotate(1deg) scale(1.02); } }
+[data-style="rayon"] .bubble .author { font-family: var(--block); font-weight: 400; font-size: 13px; }
+[data-style="rayon"] .date-chip, [data-style="rayon"] .sys-msg { border-radius: 3px; background: rgba(20, 14, 10, .75); color: var(--gold); box-shadow: 2px 2px 0 #000; }
+[data-style="rayon"] .sys-msg { font-family: var(--hand); font-size: 17px; }
+[data-style="rayon"] .unread-sep { background: rgba(20, 14, 10, .8); color: var(--gold); font-family: var(--block); font-weight: 400; text-transform: uppercase; letter-spacing: 1px; }
+[data-style="rayon"] .reaction { border-radius: 4px; }
+[data-style="rayon"] .reaction.mine { background: var(--gold); color: #1c1915; }
+[data-style="rayon"] .out .reaction.mine { background: var(--gold); color: #1c1915; }
+[data-style="rayon"] .reply-quote { border-radius: 3px; }
+[data-style="rayon"] .in .reply-quote, [data-style="rayon"] .in .bubble .meta svg, [data-style="rayon"] .in .bubble .text a { color: var(--gold); }
+[data-style="rayon"] .voice .play, [data-style="rayon"] .file-ic { border-radius: 8px; }
+[data-style="rayon"] .in .voice .wave i { background: rgba(227, 178, 60, .35); }
+[data-style="rayon"] .in .voice .wave i.on { background: var(--gold); }
+
+/* Поле ввода — кассетник */
+[data-style="rayon"] .composer { border-radius: 6px; border: 2px solid #3a3129; box-shadow: 3px 3px 0 rgba(0, 0, 0, .55); }
+[data-style="rayon"] .send-btn { border-radius: 8px; box-shadow: 3px 3px 0 #000; }
+[data-style="rayon"] .send-btn:active { box-shadow: 1px 1px 0 #000; transform: translate(2px, 2px); }
+[data-style="rayon"] .readonly-bar { border-radius: 6px; font-family: var(--block); font-weight: 400; }
+[data-style="rayon"] .emoji-panel, [data-style="rayon"] .menu, [data-style="rayon"] .react-bar, [data-style="rayon"] .toast { border-radius: 6px; box-shadow: 4px 4px 0 rgba(0, 0, 0, .6); }
+[data-style="rayon"] .react-bar { border-radius: 8px; }
+[data-style="rayon"] .scroll-down { border-radius: 8px; }
+
+/* Пустой экран */
+[data-style="rayon"] .no-chat .card { border-radius: 6px; background: rgba(20, 14, 10, .82); border: 2px solid #3a3129; box-shadow: 6px 6px 0 rgba(0, 0, 0, .5); }
+[data-style="rayon"] .no-chat .card .hand { font-family: var(--hand); font-size: 30px; color: var(--gold); transform: rotate(-2deg); display: inline-block; }
+
+/* Модалки, меню */
+[data-style="rayon"] .modal { border-radius: 6px; border: 2px solid #3a3129; box-shadow: 8px 8px 0 rgba(0, 0, 0, .55); }
+[data-style="rayon"] .info-list, [data-style="rayon"] .quick-actions button, [data-style="rayon"] .seg, [data-style="rayon"] .seg button { border-radius: 4px; }
+[data-style="rayon"] .drawer-head { background: linear-gradient(135deg, #5a1f16, #8a2f20); }
+[data-style="rayon"] .drawer-head .e { font-family: var(--hand); font-size: 18px; }
+[data-style="rayon"] .switch { border-radius: 4px; }
+[data-style="rayon"] .switch::after { border-radius: 3px; }
+[data-style="rayon"] .check { border-radius: 4px; }
+
+/* ─────────── Карточка ID и друзья (для всех стилей) ─────────── */
+.id-card {
+  position: relative; overflow: hidden; border-radius: 18px; padding: 18px; margin-bottom: 14px; color: #fff;
+  background: var(--accent-grad); box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 35%, transparent); animation: card-in .5s var(--ease);
+}
+.id-card::after { content: ''; position: absolute; width: 180px; height: 180px; right: -50px; top: -70px; border-radius: 50%; background: rgba(255, 255, 255, .12); }
+.id-card .id-lbl { font-size: 13px; opacity: .85; }
+.id-card .id-num { font-size: 34px; font-weight: 800; letter-spacing: 4px; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
+.id-card .id-actions { display: flex; gap: 8px; position: relative; z-index: 1; }
+.id-card .id-actions button { flex: 1; padding: 9px; border-radius: 10px; background: rgba(255, 255, 255, .2); color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 6px; transition: background .2s; }
+.id-card .id-actions button:hover { background: rgba(255, 255, 255, .3); }
+[data-style="rayon"] .id-card { border-radius: 6px; transform: rotate(-1deg); box-shadow: 5px 5px 0 #000; background: linear-gradient(135deg, #b52b22, #e0602a); }
+[data-style="rayon"] .id-card .id-lbl { font-family: var(--hand); font-size: 20px; opacity: 1; color: #ffe2a8; }
+[data-style="rayon"] .id-card .id-actions button { border-radius: 4px; }
+.add-id { display: flex; gap: 8px; margin-bottom: 14px; }
+.add-id .field { flex: 1; margin: 0; }
+.add-id .btn { width: auto; padding: 0 18px; }
+.req-btns { display: flex; gap: 6px; }
+.req-btns button { padding: 7px 12px; border-radius: 10px; font-weight: 600; font-size: 13px; background: var(--accent); color: #fff; transition: transform .2s var(--spring); }
+.req-btns button.no { background: var(--input); color: var(--text-2); }
+.req-btns button:active { transform: scale(.92); }
+[data-style="rayon"] .req-btns button { border-radius: 4px; }
+.dot-badge { position: absolute; top: 6px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; animation: pop .4s var(--spring); }
+.drawer-list .cnt { margin-left: auto; background: var(--danger); color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 700; }
+.id-tag { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+[data-style="rayon"] .bubble.big-emoji, [data-style="rayon"] .bubble.sticker-b { box-shadow: none; background: none !important; }

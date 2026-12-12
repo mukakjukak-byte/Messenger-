@@ -85,8 +85,8 @@ function dayLabel(t) {
 }
 function lastSeen(u) {
   if (!u) return '';
-  if (u.online) return 'в сети';
-  if (!u.lastSeen) return 'был(а) недавно';
+  if (u.online) return L('в сети', 'на районе');
+  if (!u.lastSeen) return L('был(а) недавно', 'давно не видно');
   const diff = Date.now() - u.lastSeen;
   if (diff < 60e3) return 'был(а) только что';
   if (diff < 3600e3) { const m = Math.floor(diff / 60e3); return `был(а) ${m} ${plural(m, 'минуту', 'минуты', 'минут')} назад`; }
@@ -136,28 +136,33 @@ const ACCENTS = [
   ['#4a8cff', '#7b5cff'], ['#2aabee', '#229ed9'], ['#00b09b', '#4fd18b'], ['#ff6a88', '#ff99ac'],
   ['#f857a6', '#ff5858'], ['#fc9a3c', '#f5576c'], ['#8e2de2', '#4a00e0'], ['#434343', '#7a7a7a'],
 ];
-const defaults = { theme: 'dark', accent: 0, sounds: true, notify: true, fontSize: 15.5, enterSend: true };
+const defaults = { style: 'rayon', slang: true, theme: 'dark', accent: 0, sounds: true, notify: true, fontSize: 15.5, enterSend: true };
 const settings = Object.assign({}, defaults, JSON.parse(localStorage.getItem('nms_settings') || '{}'));
 const saveSettings = () => { localStorage.setItem('nms_settings', JSON.stringify(settings)); applySettings(); };
 function applySettings() {
   const dark = settings.theme === 'auto' ? matchMedia('(prefers-color-scheme: dark)').matches : settings.theme === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.style = settings.style;
   const [a, b] = ACCENTS[settings.accent] || ACCENTS[0];
-  document.documentElement.style.setProperty('--accent', a);
-  document.documentElement.style.setProperty('--accent-2', b);
+  const st = document.documentElement.style;
+  if (settings.style === 'rayon') { st.removeProperty('--accent'); st.removeProperty('--accent-2'); }
+  else { st.setProperty('--accent', a); st.setProperty('--accent-2', b); }
   document.documentElement.style.setProperty('--msg-size', settings.fontSize + 'px');
-  $('meta[name=theme-color]').content = dark ? '#17212b' : '#ffffff';
+  $('meta[name=theme-color]').content = settings.style === 'rayon' ? (dark ? '#1c1915' : '#f6f0e4') : dark ? '#17212b' : '#ffffff';
 }
 applySettings();
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applySettings);
 
+// ─────────── Пацанский сленг ───────────
+const L = (normal, slang) => (settings.slang ? slang : normal);
+
 // ─────────── Звуки (сгенерированы в ElevenLabs) ───────────
 const sounds = {};
-for (const n of ['send', 'incoming', 'pop', 'welcome']) { const a = new Audio(`sounds/${n}.mp3`); a.preload = 'auto'; sounds[n] = a; }
+for (const dir of ['', 'rayon/']) for (const n of ['send', 'incoming', 'pop', 'welcome']) { const a = new Audio(`sounds/${dir}${n}.mp3`); a.preload = 'auto'; sounds[dir + n] = a; }
 const VOL = { send: .45, incoming: .7, pop: .5, welcome: .6 };
 function play(n) {
   if (!settings.sounds) return;
-  try { const a = sounds[n].cloneNode(); a.volume = VOL[n] ?? .6; a.play().catch(() => {}); } catch { /* ignore */ }
+  try { const a = sounds[(settings.style === 'rayon' ? 'rayon/' : '') + n].cloneNode(); a.volume = VOL[n] ?? .6; a.play().catch(() => {}); } catch { /* ignore */ }
 }
 function vibrate(ms = 15) { try { navigator.vibrate?.(ms); } catch { /* ignore */ } }
 
@@ -166,7 +171,7 @@ const S = {
   token: localStorage.getItem('nms_token'), me: null, chats: new Map(), current: null,
   msgs: new Map(), hasMore: new Map(), users: new Map(), members: new Map(), typing: new Map(),
   folder: 'all', query: '', globalResults: [], reply: null, edit: null, drafts: {}, socket: null, config: {},
-  showArchive: false, connected: false,
+  showArchive: false, connected: false, friends: { friends: [], incoming: [], outgoing: [] },
 };
 
 async function api(path, opts = {}) {
@@ -241,16 +246,16 @@ function renderAuthForm(mode) {
   card.innerHTML = `
     <div class="logo-big"><span>Н</span></div>
     <h1>Н-Мс</h1>
-    <p class="sub">${reg ? 'Создайте аккаунт — нужна только почта.<br>Без номера телефона.' : 'Быстрый и красивый мессенджер.<br>Войдите по электронной почте.'}</p>
+    <p class="sub">${reg ? L('Создайте аккаунт — нужна только почта.<br>Без номера телефона.', 'Впишись в движ — нужна только почта.<br>Номер не нужен.') : L('Быстрый и красивый мессенджер.<br>Войдите по электронной почте.', 'Айда на район!<br>Заходи по почте.')}</p>
     <div class="tabs"><div class="slider" style="transform:translateX(${reg ? '100%' : '0'})"></div>
-      <button data-m="login" class="${reg ? '' : 'on'}">Вход</button><button data-m="register" class="${reg ? 'on' : ''}">Регистрация</button></div>
+      <button data-m="login" class="${reg ? '' : 'on'}">${L('Вход', 'Зайти')}</button><button data-m="register" class="${reg ? 'on' : ''}">${L('Регистрация', 'Вписаться')}</button></div>
     <form id="auth-form" class="fade-swap" autocomplete="on">
       ${reg ? `<div class="field"><input id="f-name" placeholder=" " maxlength="64" autocomplete="name" required><label>Ваше имя</label></div>` : ''}
       <div class="field"><input id="f-email" type="email" placeholder=" " autocomplete="email" required><label>Электронная почта</label></div>
       <div class="field"><input id="f-pass" type="password" placeholder=" " minlength="6" autocomplete="${reg ? 'new-password' : 'current-password'}" required><label>Пароль</label>
         <button type="button" class="eye" id="eye">${ic('eye', 20)}</button></div>
       <div class="err" id="auth-err"></div>
-      <button class="btn" id="auth-btn">${reg ? 'Создать аккаунт' : 'Войти'}</button>
+      <button class="btn" id="auth-btn">${reg ? L('Создать аккаунт', 'Вписаться') : L('Войти', 'Айда')}</button>
     </form>
     ${reg ? '' : '<button class="link" id="forgot">Забыли пароль?</button>'}`;
   $$('.tabs button', card).forEach((b) => b.onclick = () => { if (b.dataset.m !== mode) { play('pop'); renderAuthForm(b.dataset.m); } });
@@ -268,7 +273,7 @@ function renderAuthForm(mode) {
       onLoggedIn(r);
     } catch (ex) {
       err.textContent = ex.message; card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); vibrate(40);
-      btn.disabled = false; btn.textContent = reg ? 'Создать аккаунт' : 'Войти';
+      btn.disabled = false; btn.textContent = reg ? L('Создать аккаунт', 'Вписаться') : L('Войти', 'Айда');
     }
   };
 }
@@ -376,6 +381,7 @@ async function startApp() {
   }
   renderLayout();
   connectSocket();
+  loadFriends();
   requestNotify();
 }
 
@@ -384,8 +390,8 @@ function renderLayout() {
   <div class="layout" id="layout">
     <aside class="sidebar">
       <div class="side-head">
-        <button class="icon-btn" id="menu-btn" title="Меню">${ic('menu')}</button>
-        <label class="search">${ic('search', 20)}<input id="search" placeholder="Поиск" autocomplete="off"></label>
+        <button class="icon-btn" id="menu-btn" title="Меню" style="position:relative">${ic('menu')}<span id="menu-badge"></span></button>
+        <label class="search">${ic('search', 20)}<input id="search" placeholder="${L('Поиск', 'Пробить по базе')}" autocomplete="off"></label>
       </div>
       <div class="folders" id="folders"></div>
       <div class="chat-list" id="chat-list"></div>
@@ -409,8 +415,8 @@ function renderLayout() {
 }
 
 // ─────────── Папки и список чатов ───────────
-const FOLDERS = [
-  ['all', 'Все'], ['private', 'Личные'], ['group', 'Группы'], ['channel', 'Каналы'], ['unread', 'Непрочитанные'],
+const FOLDERS = () => [
+  ['all', 'Все'], ['private', L('Личные', 'Свои')], ['group', L('Группы', 'Движ')], ['channel', 'Каналы'], ['unread', L('Непрочитанные', 'Не читал')],
 ];
 function folderFilter(c, f) {
   if (f === 'all') return true;
@@ -421,7 +427,7 @@ function folderFilter(c, f) {
 function renderFolders() {
   const el = $('#folders'); if (!el) return;
   const list = [...S.chats.values()].filter((c) => !c.archived);
-  el.innerHTML = FOLDERS.map(([k, n]) => {
+  el.innerHTML = FOLDERS().map(([k, n]) => {
     const cnt = list.filter((c) => folderFilter(c, k) && c.unread > 0 && !c.muted).length;
     return `<button data-f="${k}" class="${S.folder === k ? 'on' : ''}">${n}${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
   }).join('');
@@ -430,7 +436,7 @@ function renderFolders() {
 
 function chatTitle(c) {
   if (!c) return '';
-  if (c.type === 'saved') return 'Избранное';
+  if (c.type === 'saved') return L('Избранное', 'Нычка');
   if (c.type === 'private') return c.peer?.name || 'Удалённый аккаунт';
   return c.title;
 }
@@ -455,9 +461,9 @@ function typingText(chatId) {
   const t = S.typing.get(chatId); if (!t || !t.size) return '';
   const arr = [...t.values()];
   const c = S.chats.get(chatId);
-  const what = arr[0].kind === 'recording' ? 'записывает голосовое' : 'печатает';
+  const what = arr[0].kind === 'recording' ? L('записывает голосовое', 'надиктовывает') : L('печатает', 'строчит');
   if (c?.type === 'private') return what;
-  return arr.length > 1 ? `${arr.length} ${plural(arr.length, 'человек', 'человека', 'человек')} печатают` : `${arr[0].name} ${what}`;
+  return arr.length > 1 ? `${arr.length} ${plural(arr.length, 'человек', 'человека', 'человек')} ${L('печатают', 'строчат')}` : `${arr[0].name} ${what}`;
 }
 const sortChats = (a, b) => (b.pinned - a.pinned) || ((b.lastMessage?.createdAt || b.createdAt) - (a.lastMessage?.createdAt || a.createdAt));
 
@@ -495,9 +501,9 @@ function renderChatList(animate) {
       html += `<div class="section-title">Глобальный поиск</div>` + glob.map((u, i) => `
         <div class="chat-item" data-user="${u.id}" style="animation-delay:${i * 30}ms">${avatarHtml(u, '', u.online)}
         <div class="info"><div class="row"><div class="name">${esc(u.name)}</div></div>
-        <div class="row"><div class="preview">${u.username ? '@' + esc(u.username) : esc(lastSeen(u))}</div></div></div></div>`).join('');
+        <div class="row"><div class="preview">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${esc(u.publicId || '')}</div></div></div></div>`).join('');
     }
-    if (!html) html = `<div class="empty"><div class="big">🔍</div>Ничего не найдено.<br>Ищите людей по имени, @юзернейму или почте.</div>`;
+    if (!html) html = `<div class="empty"><div class="big">🔍</div>${L('Ничего не найдено.', 'Никого не пробили.')}<br>Ищите по имени, @юзернейму, почте или ID.</div>`;
   } else {
     const archived = list.filter((c) => c.archived);
     if (S.showArchive) {
@@ -511,7 +517,7 @@ function renderChatList(animate) {
           <div class="info"><div class="row"><div class="name">Архив</div></div><div class="row"><div class="preview">${archived.map((c) => esc(chatTitle(c))).join(', ')}</div>${u ? `<span class="badge muted">${u}</span>` : ''}</div></div></div>`;
       }
       html += list.map(chatItemHtml).join('');
-      if (!list.length) html += `<div class="empty"><div class="big">💬</div>Здесь пока пусто.<br>Нажмите ✏️, чтобы начать общение.</div>`;
+      if (!list.length) html += `<div class="empty"><div class="big">💬</div>${L('Здесь пока пусто.<br>Нажмите ✏️, чтобы начать общение.', 'Тут пока тихо.<br>Добавь своих по ID — и айда базарить!')}</div>`;
     }
   }
   el.innerHTML = html;
@@ -585,10 +591,11 @@ function closeMenus() { $$('.backdrop:not(.dim), .menu, .react-bar', layer).forE
 function openNewMenu(btn) {
   const r = btn.getBoundingClientRect();
   showMenu([
-    ['Новое сообщение', 'person', () => openContacts()],
-    ['Создать группу', 'group', () => openCreateGroup('group')],
+    [L('Новое сообщение', 'Подвалить к своему'), 'person', () => openContacts()],
+    [L('Добавить друга по ID', 'Добавить пацана по ID'), 'personAdd', () => openFriends()],
+    [L('Создать группу', 'Собрать движ'), 'group', () => openCreateGroup('group')],
     ['Создать канал', 'channel', () => openCreateGroup('channel')],
-  ], r.left - 160, r.top - 150);
+  ], r.left - 190, r.top - 200);
 }
 
 // ─────────── Боковое меню ───────────
@@ -597,17 +604,17 @@ function openDrawer() {
   const d = document.createElement('div'); d.className = 'drawer';
   const dark = document.documentElement.dataset.theme === 'dark';
   d.innerHTML = `
-    <div class="drawer-head">${avatarHtml(S.me, 'sm')}<div class="n">${esc(S.me.name)}</div><div class="e">${esc(S.me.email)}</div></div>
+    <div class="drawer-head">${avatarHtml(S.me, 'sm')}<div class="n">${esc(S.me.name)}</div><div class="e">ID: ${esc(S.me.publicId || '')}</div></div>
     <div class="drawer-list">
-      <button data-a="profile">${ic('person')}Мой профиль</button>
-      <button data-a="group">${ic('group')}Создать группу</button>
+      <button data-a="profile">${ic('person')}${L('Мой профиль', 'Моя анкета')}</button>
+      <button data-a="friends">${ic('personAdd')}${L('Друзья', 'Пацаны')}${S.friends.incoming.length ? `<span class="cnt">${S.friends.incoming.length}</span>` : ''}</button>
+      <button data-a="group">${ic('group')}${L('Создать группу', 'Собрать движ')}</button>
       <button data-a="channel">${ic('channel')}Создать канал</button>
-      <button data-a="contacts">${ic('person')}Контакты</button>
-      <button data-a="saved">${ic('bookmark')}Избранное</button>
+      <button data-a="saved">${ic('bookmark')}${L('Избранное', 'Нычка')}</button>
       <button data-a="settings">${ic('settings')}Настройки</button>
       <button data-a="theme">${ic('moon')}<span style="flex:1;text-align:left">Ночной режим</span><span class="switch ${dark ? 'on' : ''}"></span></button>
     </div>
-    <div class="drawer-foot">Н-Мс · версия 1.0</div>`;
+    <div class="drawer-foot">Н-Мс · версия 1.1${settings.style === 'rayon' ? ' · стиль «Район»' : ''}</div>`;
   layer.append(bd, d);
   $$('.drawer-list button', d).forEach((b, i) => b.style.animationDelay = `${80 + i * 35}ms`);
   let closed = false;
@@ -625,7 +632,7 @@ function openDrawer() {
       $('.switch', b).classList.toggle('on'); play('pop'); return;
     }
     const go = { profile: openSettings, settings: openSettings, group: () => openCreateGroup('group'), channel: () => openCreateGroup('channel'),
-      contacts: openContacts, saved: () => { const s = [...S.chats.values()].find((c) => c.type === 'saved'); if (s) openChat(s.id); } }[a];
+      friends: openFriends, saved: () => { const s = [...S.chats.values()].find((c) => c.type === 'saved'); if (s) openChat(s.id); } }[a];
     popBack(); setTimeout(go, 300);
   });
 }
@@ -717,14 +724,20 @@ function openSettings() {
         <button class="action-row" data-e="username">${ic('at')}<div class="grow"><div class="v">${S.me.username ? '@' + esc(S.me.username) : 'Не задано'}</div><div class="k" style="color:var(--text-2);font-size:13px">Имя пользователя</div></div></button>
         <button class="action-row" data-e="bio">${ic('info')}<div class="grow"><div class="v">${esc(S.me.bio) || 'Расскажите о себе'}</div><div class="k" style="color:var(--text-2);font-size:13px">О себе</div></div></button>
         <div class="info-row">${ic('mail')}<div><div class="v">${esc(S.me.email)}</div><div class="k">Почта</div></div></div>
+        <button class="action-row" id="st-id">${ic('personAdd')}<div class="grow"><div class="v" style="letter-spacing:2px">${esc(S.me.publicId || '')}</div><div class="k" style="color:var(--text-2);font-size:13px">Мой ID — нажмите, чтобы скопировать</div></div></button>
       </div>
       <div class="section-title">Оформление</div>
       <div class="info-list">
-        <div class="seg" style="margin-top:14px" id="st-theme">
+        <div style="padding:14px 16px 6px;color:var(--text-2);font-size:13px">Стиль</div>
+        <div class="seg" id="st-style">
+          ${[['rayon', '🧱 Район'], ['classic', '💎 Классика']].map(([k, n]) => `<button data-sty="${k}" class="${settings.style === k ? 'on' : ''}">${n}</button>`).join('')}
+        </div>
+        <button class="action-row" data-s="slang">${ic('chat')}<span class="grow">Пацанский сленг</span><span class="switch ${settings.slang ? 'on' : ''}"></span></button>
+        <div class="seg" style="margin-top:8px" id="st-theme">
           ${[['light', 'Светлая'], ['dark', 'Тёмная'], ['auto', 'Системная']].map(([k, n]) => `<button data-t="${k}" class="${settings.theme === k ? 'on' : ''}">${n}</button>`).join('')}
         </div>
-        <div style="padding:0 16px;color:var(--text-2);font-size:13px">Цвет оформления</div>
-        <div class="colors">${ACCENTS.map(([a, b], i) => `<button data-c="${i}" class="${settings.accent === i ? 'on' : ''}" style="background:linear-gradient(135deg,${a},${b})"></button>`).join('')}</div>
+        ${settings.style === 'classic' ? `<div style="padding:0 16px;color:var(--text-2);font-size:13px">Цвет оформления</div>
+        <div class="colors">${ACCENTS.map(([a, b], i) => `<button data-c="${i}" class="${settings.accent === i ? 'on' : ''}" style="background:linear-gradient(135deg,${a},${b})"></button>`).join('')}</div>` : ''}
         <div style="padding:0 16px;color:var(--text-2);font-size:13px">Размер текста: <b id="fs-v">${settings.fontSize}</b></div>
         <input type="range" class="range" id="st-fs" min="13" max="20" step="0.5" value="${settings.fontSize}">
       </div>
@@ -737,7 +750,7 @@ function openSettings() {
       <div class="section-title">Аккаунт</div>
       <div class="info-list">
         <button class="action-row" id="st-pass">${ic('lock')}<span class="grow">Сменить пароль</span></button>
-        <button class="action-row" id="st-out">${ic('logout')}<span class="grow">Выйти</span></button>
+        <button class="action-row" id="st-out">${ic('logout')}<span class="grow">${L('Выйти', 'Свалить')}</span></button>
         <button class="action-row danger" id="st-del">${ic('delete')}<span class="grow">Удалить аккаунт</span></button>
       </div>`;
     $('#st-av').onclick = async () => {
@@ -752,19 +765,22 @@ function openSettings() {
       try { S.me = await api('/api/me', { method: 'PATCH', body: { [k]: v } }); draw(); } catch (e) { toast(e.message); }
     });
     $$('[data-t]', body).forEach((b) => b.onclick = () => { settings.theme = b.dataset.t; saveSettings(); draw(); });
+    $$('[data-sty]', body).forEach((b) => b.onclick = () => { settings.style = b.dataset.sty; saveSettings(); play('welcome'); draw(); refreshTexts(); });
+    $('#st-id').onclick = () => copyId();
     $$('[data-c]', body).forEach((b) => b.onclick = () => { settings.accent = Number(b.dataset.c); saveSettings(); play('pop'); draw(); });
     $('#st-fs').oninput = (e) => { settings.fontSize = Number(e.target.value); $('#fs-v').textContent = settings.fontSize; saveSettings(); };
     $$('[data-s]', body).forEach((b) => b.onclick = () => {
       const k = b.dataset.s; settings[k] = !settings[k]; saveSettings(); $('.switch', b).classList.toggle('on', settings[k]);
       if (k === 'sounds' && settings.sounds) play('incoming');
       if (k === 'notify' && settings.notify) requestNotify(true);
+      if (k === 'slang') { draw(); refreshTexts(); }
     });
     $('#st-pass').onclick = async () => {
       const o = await promptBox('Смена пароля', 'Текущий пароль', '', 'password'); if (o === null) return;
       const n = await promptBox('Смена пароля', 'Новый пароль (от 6 символов)', '', 'password'); if (n === null) return;
       try { await api('/api/me/password', { body: { oldPassword: o, newPassword: n } }); toast('Пароль изменён'); } catch (e) { toast(e.message); }
     };
-    $('#st-out').onclick = async () => { if (await confirmBox('Выйти из аккаунта?', 'Выйти')) logout(); };
+    $('#st-out').onclick = async () => { if (await confirmBox(L('Выйти из аккаунта?', 'Уже сваливаешь?'), L('Выйти', 'Свалить'))) logout(); };
     $('#st-del').onclick = async () => {
       const p = await promptBox('Удаление аккаунта', 'Введите пароль для подтверждения', '', 'password'); if (!p) return;
       if (!await confirmBox('Аккаунт будет удалён навсегда. Продолжить?', 'Удалить')) return;
@@ -785,23 +801,25 @@ function knownUsers() {
   return m;
 }
 async function openContacts() {
-  const w = modal('Новое сообщение', `
-    <label class="search" style="margin-bottom:12px">${ic('search', 20)}<input id="ct-q" placeholder="Имя, @юзернейм или почта"></label>
+  const w = modal(L('Новое сообщение', 'Подвалить к своему'), `
+    <button class="action-row" id="ct-friends" style="color:var(--accent);border-radius:12px;margin-bottom:8px">${ic('personAdd')}<span class="grow">${L('Добавить друга по ID', 'Добавить пацана по ID')}</span></button>
+    <label class="search" style="margin-bottom:12px">${ic('search', 20)}<input id="ct-q" placeholder="Имя, @юзернейм, почта или ID"></label>
     <div id="ct-list"></div>`);
   const list = $('#ct-list', w);
-  let contacts = [];
-  try { contacts = await api('/api/contacts'); } catch { /* ignore */ }
+  $('#ct-friends', w).onclick = () => { w.close(); setTimeout(openFriends, 250); };
+  let contacts = S.friends.friends;
+  try { await loadFriends(); contacts = S.friends.friends; } catch { /* ignore */ }
   const base = new Map([...knownUsers(), ...contacts.map((u) => [u.id, u])]);
   const draw = (users, title) => {
     list.innerHTML = (title ? `<div class="section-title">${title}</div>` : '') + (users.length ? users.map((u) => userRow(u)).join('')
       : '<div class="empty"><div class="big">👋</div>Найдите друзей по имени,<br>@юзернейму или почте</div>');
     $$('[data-u]', list).forEach((x, i) => { x.style.animationDelay = `${i * 25}ms`; x.onclick = () => { w.close(); setTimeout(() => openPrivate(Number(x.dataset.u)), 220); }; });
   };
-  draw([...base.values()], base.size ? 'Недавние и контакты' : '');
+  draw([...base.values()], base.size ? L('Друзья и недавние', 'Свои и недавние') : '');
   let t;
   $('#ct-q', w).oninput = (e) => {
     clearTimeout(t); const q = e.target.value.trim();
-    if (q.length < 2) return draw([...base.values()], base.size ? 'Недавние и контакты' : '');
+    if (q.length < 2) return draw([...base.values()], base.size ? L('Друзья и недавние', 'Свои и недавние') : '');
     t = setTimeout(async () => { try { draw(await api(`/api/users/search?q=${encodeURIComponent(q)}`), 'Результаты поиска'); } catch { /* ignore */ } }, 250);
   };
   setTimeout(() => $('#ct-q', w)?.focus(), 150);
@@ -861,12 +879,104 @@ function openCreateGroup(type) {
   setTimeout(() => $('#g-title', w)?.focus(), 150);
 }
 
+// ─────────── Друзья и ID ───────────
+async function loadFriends() {
+  try { S.friends = await api('/api/friends'); updateFriendBadge(); } catch { /* ignore */ }
+}
+function updateFriendBadge() {
+  const b = $('#menu-badge'); if (!b) return;
+  const n = S.friends.incoming.length;
+  b.innerHTML = n ? `<span class="dot-badge">${n}</span>` : '';
+}
+function copyId() {
+  navigator.clipboard?.writeText(S.me.publicId).then(() => toast(`ID ${S.me.publicId} скопирован`), () => toast(`Ваш ID: ${S.me.publicId}`));
+}
+async function shareId() {
+  const text = L(`Добавляй меня в Н-Мс! Мой ID: ${S.me.publicId}`, `Айда в Н-Мс! Мой ID: ${S.me.publicId}`);
+  if (navigator.share) { try { await navigator.share({ title: 'Н-Мс', text }); return; } catch { /* отменено */ } }
+  navigator.clipboard?.writeText(text); toast('Приглашение скопировано');
+}
+function refreshTexts() {
+  if (!$('#layout')) return;
+  $('#search').placeholder = L('Поиск', 'Пробить по базе');
+  renderFolders(); renderChatList();
+  if (S.current) { renderChatHead(); renderComposer(); renderMessages(); } else renderMainEmpty();
+}
+
+function openFriends() {
+  const w = modal(L('Друзья', 'Пацаны'), '', { onClose: () => { window.__friendsRedraw = null; } });
+  const body = $('.modal-body', w);
+  let found = null;
+  const draw = () => {
+    const f = S.friends;
+    body.innerHTML = `
+      <div class="id-card">
+        <div class="id-lbl">${L('Ваш ID в Н-Мс', 'Твой номер на районе')}</div>
+        <div class="id-num">${esc(S.me.publicId || '------')}</div>
+        <div class="id-actions"><button id="fr-copy">${ic('copy', 18)}Копировать</button><button id="fr-share">${ic('forward', 18)}Поделиться</button></div>
+      </div>
+      <form class="add-id" id="fr-form">
+        <div class="field"><input id="fr-id" inputmode="numeric" maxlength="9" placeholder=" " autocomplete="off"><label>${L('ID друга (6 цифр)', 'ID пацана (6 цифр)')}</label></div>
+        <button class="btn" id="fr-find">${L('Найти', 'Пробить')}</button>
+      </form>
+      <div id="fr-found"></div>
+      ${f.incoming.length ? `<div class="section-title">${L('Заявки в друзья', 'Хотят в свои')} · ${f.incoming.length}</div>
+        <div class="info-list" style="padding:4px">${f.incoming.map((u) => userRow(u, `<div class="req-btns"><button data-acc="${u.id}">Принять</button><button class="no" data-dec="${u.id}">✕</button></div>`)).join('')}</div>` : ''}
+      <div class="section-title">${L('Мои друзья', 'Мои пацаны')} · ${f.friends.length}</div>
+      <div class="info-list" style="padding:4px" id="fr-list">${f.friends.length ? f.friends.map((u) => userRow(u, `<span class="id-tag">${esc(u.publicId)}</span>`)).join('')
+        : `<div class="empty" style="padding:24px">${L('Пока никого. Отправьте свой ID другу или добавьте его по ID ☝️', 'Пока никого. Кинь свой ID своим или пробей чужой ☝️')}</div>`}</div>
+      ${f.outgoing.length ? `<div class="section-title">Отправленные заявки</div>
+        <div class="info-list" style="padding:4px">${f.outgoing.map((u) => userRow(u, `<div class="req-btns"><button class="no" data-dec="${u.id}">Отменить</button></div>`)).join('')}</div>` : ''}`;
+    $('#fr-copy', body).onclick = copyId;
+    $('#fr-share', body).onclick = shareId;
+    const inp = $('#fr-id', body);
+    inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 6); };
+    $('#fr-form', body).onsubmit = async (e) => {
+      e.preventDefault();
+      const id = inp.value.trim();
+      if (id.length !== 6) { toast('ID — это 6 цифр'); return; }
+      try { found = await api(`/api/users/by-id/${id}`); drawFound(); }
+      catch (ex) { found = null; $('#fr-found', body).innerHTML = `<div class="empty" style="padding:10px 0 18px">😕 ${esc(ex.message)}</div>`; }
+    };
+    const drawFound = () => {
+      const el = $('#fr-found', body); if (!found) { el.innerHTML = ''; return; }
+      const btn = { me: '<span class="id-tag">это вы</span>', friend: `<div class="req-btns"><button data-chat="${found.id}">Написать</button></div>`,
+        outgoing: `<div class="req-btns"><button class="no" disabled>Заявка ушла</button><button data-chat="${found.id}">Написать</button></div>`,
+        incoming: `<div class="req-btns"><button data-acc="${found.id}">Принять</button></div>`,
+        none: `<div class="req-btns"><button data-add="${found.id}">${L('Добавить', 'В пацаны')}</button><button class="no" data-chat="${found.id}">Написать</button></div>` }[found.relation];
+      el.innerHTML = `<div class="info-list" style="padding:4px;margin-top:-4px">${userRow(found, btn)}</div>`;
+      bind(el);
+    };
+    const bind = (root) => {
+      $$('[data-acc]', root).forEach((b) => b.onclick = async (e) => {
+        e.stopPropagation();
+        try { await api(`/api/friends/${b.dataset.acc}/accept`, { method: 'POST' }); play('welcome'); toast(L('Теперь вы друзья 🤝', 'Теперь вы свои 🤝')); if (found) found.relation = 'friend'; await loadFriends(); draw(); drawFound(); } catch (ex) { toast(ex.message); }
+      });
+      $$('[data-dec]', root).forEach((b) => b.onclick = async (e) => {
+        e.stopPropagation();
+        try { await api(`/api/friends/${b.dataset.dec}/decline`, { method: 'POST' }); await loadFriends(); draw(); } catch (ex) { toast(ex.message); }
+      });
+      $$('[data-add]', root).forEach((b) => b.onclick = async (e) => {
+        e.stopPropagation();
+        try { const r = await api('/api/friends/request', { body: { userId: Number(b.dataset.add) } }); play('send'); found.relation = r.status; toast(r.status === 'friend' ? L('Теперь вы друзья 🤝', 'Теперь вы свои 🤝') : 'Заявка отправлена 📨'); await loadFriends(); draw(); drawFound(); } catch (ex) { toast(ex.message); }
+      });
+      $$('[data-chat]', root).forEach((b) => b.onclick = (e) => { e.stopPropagation(); const id = Number(b.dataset.chat); w.close(); setTimeout(() => openPrivate(id), 250); });
+      $$('#fr-list [data-u]', root).forEach((x) => x.onclick = () => { const id = Number(x.dataset.u); w.close(); setTimeout(() => openPrivate(id), 250); });
+    };
+    bind(body);
+    drawFound();
+  };
+  window.__friendsRedraw = draw;
+  draw();
+  loadFriends().then(() => window.__friendsRedraw && draw());
+}
+
 // ═══════════════════════ ЧАТ ═══════════════════════
 function renderMainEmpty() {
   $('#main').innerHTML = `<div class="chat-area"><div class="chat-bg"></div>
     <div class="no-chat"><div class="card"><div class="logo-big"><span>Н</span></div>
-    <div style="font-size:18px;font-weight:700;margin-bottom:6px">Добро пожаловать в Н-Мс!</div>
-    <div style="opacity:.85">Выберите чат слева или начните новый</div></div></div></div>`;
+    <div style="font-size:18px;font-weight:700;margin-bottom:6px" class="hand">${L('Добро пожаловать в Н-Мс!', 'Здорово, пацаны и девчата!')}</div>
+    <div style="opacity:.85">${L('Выберите чат слева или начните новый', 'Выбирай, с кем базарить, или добавь своих по ID')}</div></div></div></div>`;
 }
 
 function closeChat() {
@@ -925,7 +1035,7 @@ async function loadMembers(id) {
 function chatStatus(c) {
   const tt = typingText(c.id);
   if (tt) return { text: tt, cls: 'typing', dots: true };
-  if (c.type === 'saved') return { text: 'ваши заметки', cls: '' };
+  if (c.type === 'saved') return { text: L('ваши заметки', 'твоя заначка'), cls: '' };
   if (c.type === 'private') {
     if (c.blocked) return { text: 'заблокирован', cls: '' };
     return { text: lastSeen(c.peer), cls: c.peer?.online ? 'online' : '' };
@@ -1070,7 +1180,7 @@ function renderMessages(opts = {}) {
     html = `<div class="no-chat" style="padding-top:12vh"><div class="card"><div style="font-size:64px;margin-bottom:8px">${c.type === 'saved' ? '📌' : '👋'}</div>
       <div style="font-weight:700;margin-bottom:4px">${c.type === 'saved' ? 'Избранное' : 'Здесь пока нет сообщений'}</div>
       <div style="opacity:.85;font-size:14px">${c.type === 'saved' ? 'Пересылайте сюда сообщения и храните заметки' : 'Отправьте сообщение или стикер'}</div>
-      ${c.type === 'private' ? '<button class="btn" id="say-hi" style="margin-top:14px">👋 Помахать</button>' : ''}</div></div>`;
+      ${c.type === 'private' ? `<button class="btn" id="say-hi" style="margin-top:14px">👋 ${L('Помахать', 'Поздороваться')}</button>` : ''}</div></div>`;
   }
   let lastDay = null;
   list.forEach((m, i) => {
@@ -1246,7 +1356,7 @@ function renderComposer() {
         <div id="bar-slot"></div>
         <div class="row" id="comp-row">
           <button class="icon-btn" id="emoji-btn" title="Эмодзи и стикеры">${ic('smile')}</button>
-          <textarea id="input" rows="1" placeholder="Сообщение" maxlength="4096"></textarea>
+          <textarea id="input" rows="1" placeholder="${L('Сообщение', 'Чё скажешь?')}" maxlength="4096"></textarea>
           <button class="icon-btn" id="attach-btn" title="Прикрепить">${ic('attach')}</button>
         </div>
       </div>
@@ -1532,9 +1642,11 @@ async function openChatInfo(id) {
     let html = `<div class="profile-top"><div id="ci-av" style="display:inline-block">${avatarHtml(chatAvatarObj(cc), 'lg').replace('class="avatar', `class="avatar ${isGroup && admin ? 'editable' : ''}`)}</div>
       <div class="pn">${esc(chatTitle(cc))}</div><div class="ps ${st.cls}">${esc(st.text)}</div></div>`;
     if (c.type === 'private' && user) {
+      const relTxt = { friend: L('В друзьях', 'Свой ✓'), outgoing: 'Заявка ушла', incoming: 'Принять заявку', none: L('В друзья', 'В пацаны') }[user.relation] || 'В друзья';
       html += `<div class="quick-actions"><button id="qa-msg">${ic('chat')}Сообщение</button><button id="qa-mute">${ic(cc.muted ? 'bell' : 'bellOff')}${cc.muted ? 'Включить' : 'Без звука'}</button>
-        <button id="qa-contact">${ic('personAdd')}${user.isContact ? 'В контактах' : 'В контакты'}</button></div>
+        <button id="qa-contact">${ic('personAdd')}${relTxt}</button></div>
         <div class="info-list">
+        <button class="action-row" id="qa-id">${ic('info')}<div class="grow"><div class="v" style="letter-spacing:2px">${esc(user.publicId || '')}</div><div class="k" style="color:var(--text-2);font-size:13px">ID</div></div></button>
         ${user.username ? `<div class="info-row">${ic('at')}<div><div class="v">@${esc(user.username)}</div><div class="k">Имя пользователя</div></div></div>` : ''}
         ${user.bio ? `<div class="info-row">${ic('info')}<div><div class="v">${esc(user.bio)}</div><div class="k">О себе</div></div></div>` : ''}
         </div>`;
@@ -1575,8 +1687,16 @@ async function openChatInfo(id) {
     });
     $('#qa-msg')?.addEventListener('click', () => w.close());
     $('#qa-mute')?.addEventListener('click', async () => { await patchChat(id, { muted: !cc.muted }); draw(); });
+    $('#qa-id')?.addEventListener('click', () => { navigator.clipboard?.writeText(user.publicId); toast('ID скопирован'); });
     $('#qa-contact')?.addEventListener('click', async () => {
-      try { await api(`/api/contacts/${user.id}`, { method: user.isContact ? 'DELETE' : 'POST' }); user.isContact = !user.isContact; draw(); toast(user.isContact ? 'Добавлен в контакты' : 'Удалён из контактов'); } catch (e) { toast(e.message); }
+      try {
+        if (user.relation === 'friend') {
+          if (!await confirmBox(`Убрать ${user.name} из друзей?`, 'Убрать')) return;
+          await api(`/api/friends/${user.id}`, { method: 'DELETE' }); user.relation = 'none';
+        } else if (user.relation === 'incoming') { await api(`/api/friends/${user.id}/accept`, { method: 'POST' }); user.relation = 'friend'; toast(L('Теперь вы друзья 🤝', 'Теперь вы свои 🤝')); }
+        else if (user.relation === 'none') { const r = await api('/api/friends/request', { body: { userId: user.id } }); user.relation = r.status; toast(r.status === 'friend' ? L('Теперь вы друзья 🤝', 'Теперь вы свои 🤝') : 'Заявка отправлена'); }
+        draw();
+      } catch (e) { toast(e.message); }
     });
     $('#ci-mute')?.addEventListener('click', async () => { await patchChat(id, { muted: !cc.muted }); draw(); });
     $('#ci-rename')?.addEventListener('click', async () => {
@@ -1717,6 +1837,16 @@ function connectSocket() {
     if (c && (c.peer?.id === u.id || c.type === 'group')) renderChatHead();
   });
 
+  s.on('friends:update', (d) => { S.friends = d; updateFriendBadge(); window.__friendsRedraw?.(); });
+  s.on('friends:request', (u) => {
+    play('incoming'); vibrate([20, 60, 20]);
+    toast('', { html: `${avatarHtml(u, 'sm')}<div class="tb"><div class="tn">${esc(u.name)}</div><div class="tt">${L('хочет добавить вас в друзья', 'хочет в твои пацаны')} · ID ${esc(u.publicId)}</div></div>`, onClick: openFriends, time: 6000 });
+  });
+  s.on('friends:accepted', (u) => {
+    play('welcome');
+    toast('', { html: `${avatarHtml(u, 'sm')}<div class="tb"><div class="tn">${esc(u.name)}</div><div class="tt">${L('принял(а) вашу заявку 🤝', 'теперь свой 🤝')}</div></div>`, onClick: () => openPrivate(u.id), time: 5000 });
+  });
+
   s.on('typing', ({ chatId, userId, name, kind }) => {
     if (userId === S.me.id) return;
     if (!S.typing.has(chatId)) S.typing.set(chatId, new Map());
@@ -1791,7 +1921,11 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('focus', () => markRead());
 setInterval(() => { if (S.current) { const c = S.chats.get(S.current); if (c?.type === 'private') renderChatHead(); } }, 60e3);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('.modal-wrap, .menu, .drawer, .viewer', layer) && S.current && !S.edit && !S.reply) popBack();
+  if (e.key !== 'Escape') return;
+  if ($('.menu', layer)) return closeMenus();
+  if ($('.emoji-panel')) return closeEmoji();
+  if ($('.modal-wrap, .drawer, .viewer', layer)) return popBack();
+  if (S.current && !S.edit && !S.reply) popBack();
 });
 
 // ─────────── Старт ───────────

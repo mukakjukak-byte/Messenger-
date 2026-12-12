@@ -3,11 +3,11 @@
   "appName": "Н-Мс",
   "webDir": "www",
   "android": {
-    "backgroundColor": "#0e1621"
+    "backgroundColor": "#12100d"
   },
   "plugins": {
     "LocalNotifications": {
-      "iconColor": "#4a8cff"
+      "iconColor": "#d2382b"
     }
   }
 }

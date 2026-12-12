@@ -5,7 +5,7 @@ const http = require('http');
 const crypto = require('crypto');
 const express = require('express');
 const { Server } = require('socket.io');
-const { get, all, run, tx, DATA_DIR } = require('./db');
+const { get, all, run, tx, DATA_DIR, newPublicId } = require('./db');
 const mail = require('./mail');
 
 const PORT = process.env.PORT || 3000;
@@ -48,7 +48,7 @@ const online = new Map(); // userId -> кол-во подключений
 function publicUser(u) {
   if (!u) return null;
   return {
-    id: u.id, name: u.name, username: u.username, bio: u.bio || '',
+    id: u.id, publicId: u.public_id, name: u.name, username: u.username, bio: u.bio || '',
     avatar: u.avatar, color: u.color,
     online: online.has(u.id), lastSeen: u.last_seen,
   };
@@ -218,8 +218,8 @@ app.post('/api/auth/register', wrap(async (req) => {
   if (existing) {
     run('UPDATE users SET password_hash = ?, name = ?, color = ? WHERE id = ?', hashPassword(password), name, color, existing.id);
   } else {
-    run('INSERT INTO users (email, password_hash, name, color, verified, created_at) VALUES (?,?,?,?,?,?)',
-      email, hashPassword(password), name, color, mail.enabled ? 0 : 1, now());
+    run('INSERT INTO users (email, password_hash, name, color, verified, public_id, created_at) VALUES (?,?,?,?,?,?,?)',
+      email, hashPassword(password), name, color, mail.enabled ? 0 : 1, newPublicId(), now());
   }
   if (mail.enabled) {
     await mail.sendCode(email, makeCode(email, 'verify'), 'verify');
@@ -323,8 +323,9 @@ app.get('/api/users/search', auth, wrap(async (req) => {
   const q = clean(req.query.q, 64).replace(/^@/, '');
   if (q.length < 2) return [];
   const like = `%${q.replace(/[%_]/g, '')}%`;
-  return all(`SELECT * FROM users WHERE id != ? AND verified = 1 AND (name LIKE ? OR username LIKE ? OR email = ?) LIMIT 30`,
-    req.user.id, like, like, q.toLowerCase()).map(publicUser);
+  const pid = q.replace(/[\s#-]/g, '');
+  return all(`SELECT * FROM users WHERE id != ? AND verified = 1 AND (name LIKE ? OR username LIKE ? OR email = ? OR public_id = ?) ORDER BY public_id = ? DESC LIMIT 30`,
+    req.user.id, like, like, q.toLowerCase(), pid, pid).map(publicUser);
 }));
 
 app.get('/api/users/:id', auth, wrap(async (req) => {
@@ -332,8 +333,76 @@ app.get('/api/users/:id', auth, wrap(async (req) => {
   if (!u) fail(404, 'Пользователь не найден');
   const res = publicUser(u);
   res.isContact = !!get('SELECT 1 FROM contacts WHERE user_id = ? AND contact_id = ?', req.user.id, u.id);
+  res.relation = u.id === req.user.id ? 'me' : relation(req.user.id, u.id);
   res.blocked = !!get('SELECT 1 FROM blocks WHERE user_id = ? AND blocked_id = ?', req.user.id, u.id);
   return res;
+}));
+
+// ───────────────────────── друзья по ID ─────────────────────────
+function relation(me, otherId) {
+  if (get('SELECT 1 FROM contacts WHERE user_id = ? AND contact_id = ?', me, otherId) &&
+      get('SELECT 1 FROM contacts WHERE user_id = ? AND contact_id = ?', otherId, me)) return 'friend';
+  if (get('SELECT 1 FROM friend_requests WHERE from_id = ? AND to_id = ?', me, otherId)) return 'outgoing';
+  if (get('SELECT 1 FROM friend_requests WHERE from_id = ? AND to_id = ?', otherId, me)) return 'incoming';
+  return 'none';
+}
+function friendsData(uid) {
+  return {
+    friends: all(`SELECT u.* FROM contacts a JOIN contacts b ON b.user_id = a.contact_id AND b.contact_id = a.user_id
+                  JOIN users u ON u.id = a.contact_id WHERE a.user_id = ? ORDER BY u.name`, uid).map(publicUser),
+    incoming: all('SELECT u.* FROM friend_requests r JOIN users u ON u.id = r.from_id WHERE r.to_id = ? ORDER BY r.created_at DESC', uid).map(publicUser),
+    outgoing: all('SELECT u.* FROM friend_requests r JOIN users u ON u.id = r.to_id WHERE r.from_id = ? ORDER BY r.created_at DESC', uid).map(publicUser),
+  };
+}
+function emitFriends(...ids) { for (const id of ids) io.to(`user:${id}`).emit('friends:update', friendsData(id)); }
+function makeFriends(a, b) {
+  run('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)', a, b, b, a);
+  run('INSERT OR IGNORE INTO contacts (user_id, contact_id) VALUES (?,?)', a, b);
+  run('INSERT OR IGNORE INTO contacts (user_id, contact_id) VALUES (?,?)', b, a);
+}
+
+app.get('/api/friends', auth, wrap(async (req) => friendsData(req.user.id)));
+
+app.get('/api/users/by-id/:pid', auth, wrap(async (req) => {
+  const u = get('SELECT * FROM users WHERE public_id = ? AND verified = 1', String(req.params.pid).replace(/\D/g, ''));
+  if (!u) fail(404, 'Никого с таким ID нет');
+  return { ...publicUser(u), relation: u.id === req.user.id ? 'me' : relation(req.user.id, u.id) };
+}));
+
+app.post('/api/friends/request', auth, wrap(async (req) => {
+  limit(`freq:${req.user.id}`, 30, 60 * 60 * 1000);
+  const pid = String(req.body.publicId || '').replace(/\D/g, '');
+  const u = req.body.userId ? userById(Number(req.body.userId)) : get('SELECT * FROM users WHERE public_id = ? AND verified = 1', pid);
+  if (!u) fail(404, 'Никого с таким ID нет');
+  if (u.id === req.user.id) fail(400, 'Это ваш собственный ID');
+  if (get('SELECT 1 FROM blocks WHERE user_id = ? AND blocked_id = ?', u.id, req.user.id)) fail(403, 'Пользователь ограничил заявки');
+  const rel = relation(req.user.id, u.id);
+  if (rel === 'friend') return { status: 'friend', user: publicUser(u) };
+  if (rel === 'incoming') { makeFriends(req.user.id, u.id); emitFriends(req.user.id, u.id); return { status: 'friend', user: publicUser(u) }; }
+  run('INSERT OR IGNORE INTO friend_requests (from_id, to_id, created_at) VALUES (?,?,?)', req.user.id, u.id, now());
+  emitFriends(req.user.id, u.id);
+  io.to(`user:${u.id}`).emit('friends:request', publicUser(req.user));
+  return { status: 'outgoing', user: publicUser(u) };
+}));
+
+app.post('/api/friends/:id/accept', auth, wrap(async (req) => {
+  const id = Number(req.params.id);
+  if (!get('SELECT 1 FROM friend_requests WHERE from_id = ? AND to_id = ?', id, req.user.id)) fail(404, 'Заявка не найдена');
+  makeFriends(req.user.id, id);
+  emitFriends(req.user.id, id);
+  io.to(`user:${id}`).emit('friends:accepted', publicUser(req.user));
+}));
+
+app.post('/api/friends/:id/decline', auth, wrap(async (req) => {
+  const id = Number(req.params.id);
+  run('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)', id, req.user.id, req.user.id, id);
+  emitFriends(req.user.id, id);
+}));
+
+app.delete('/api/friends/:id', auth, wrap(async (req) => {
+  const id = Number(req.params.id);
+  run('DELETE FROM contacts WHERE (user_id = ? AND contact_id = ?) OR (user_id = ? AND contact_id = ?)', req.user.id, id, id, req.user.id);
+  emitFriends(req.user.id, id);
 }));
 
 app.get('/api/contacts', auth, wrap(async (req) =>
