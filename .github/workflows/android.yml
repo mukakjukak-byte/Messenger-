@@ -49,14 +49,8 @@ jobs:
           npx capacitor-assets generate --android
           npx cap sync android
 
-      - name: Разрешения (микрофон, уведомления, файлы)
-        working-directory: mobile/android/app/src/main
-        run: |
-          for perm in RECORD_AUDIO MODIFY_AUDIO_SETTINGS POST_NOTIFICATIONS VIBRATE READ_MEDIA_IMAGES READ_MEDIA_VIDEO; do
-            grep -q "android.permission.$perm" AndroidManifest.xml || \
-              sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$perm\" />\n</manifest>#" AndroidManifest.xml
-          done
-          cat AndroidManifest.xml
+      - name: Фоновые уведомления и разрешения
+        run: python3 mobile/native/patch_android.py mobile/android public/sounds/rayon/notify.mp3
 
       - name: Сборка APK
         working-directory: mobile/android

@@ -136,10 +136,11 @@ const ACCENTS = [
   ['#4a8cff', '#7b5cff'], ['#2aabee', '#229ed9'], ['#00b09b', '#4fd18b'], ['#ff6a88', '#ff99ac'],
   ['#f857a6', '#ff5858'], ['#fc9a3c', '#f5576c'], ['#8e2de2', '#4a00e0'], ['#434343', '#7a7a7a'],
 ];
-const defaults = { style: 'rayon', slang: true, theme: 'dark', accent: 0, sounds: true, notify: true, fontSize: 15.5, enterSend: true };
+const defaults = { style: 'rayon', slang: true, theme: 'dark', accent: 0, sounds: true, notify: true, bgNotify: true, effects: true, fontSize: 15.5, enterSend: true };
 const settings = Object.assign({}, defaults, JSON.parse(localStorage.getItem('nms_settings') || '{}'));
 const saveSettings = () => { localStorage.setItem('nms_settings', JSON.stringify(settings)); applySettings(); };
 function applySettings() {
+  document.documentElement.dataset.fx = settings.effects ? 'on' : 'off';
   const dark = settings.theme === 'auto' ? matchMedia('(prefers-color-scheme: dark)').matches : settings.theme === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.style = settings.style;
@@ -157,12 +158,39 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applySet
 const L = (normal, slang) => (settings.slang ? slang : normal);
 
 // ─────────── Звуки (сгенерированы в ElevenLabs) ───────────
+// send — отправка, incoming — сообщение в другом чате, inchat — в открытом чате, notify — уведомление,
+// reaction — реакция, friend — заявка в друзья, record — запись голосового, error — ошибка
+const SND = ['send', 'incoming', 'notify', 'inchat', 'reaction', 'friend', 'record', 'error', 'pop', 'welcome'];
+const RAYON_SND = ['send', 'incoming', 'notify', 'friend', 'pop', 'welcome'];
 const sounds = {};
-for (const dir of ['', 'rayon/']) for (const n of ['send', 'incoming', 'pop', 'welcome']) { const a = new Audio(`sounds/${dir}${n}.mp3`); a.preload = 'auto'; sounds[dir + n] = a; }
-const VOL = { send: .45, incoming: .7, pop: .5, welcome: .6 };
+function getSound(n) {
+  const u = `sounds/${settings.style === 'rayon' && RAYON_SND.includes(n) ? 'rayon/' : ''}${n}.mp3`;
+  if (!sounds[u]) { const a = new Audio(u); a.preload = 'auto'; sounds[u] = a; }
+  return sounds[u];
+}
+const VOL = { send: .45, incoming: .7, notify: .75, inchat: .4, reaction: .5, friend: .7, record: .55, error: .5, pop: .45, welcome: .6 };
+const lastPlay = {};
 function play(n) {
   if (!settings.sounds) return;
-  try { const a = sounds[(settings.style === 'rayon' ? 'rayon/' : '') + n].cloneNode(); a.volume = VOL[n] ?? .6; a.play().catch(() => {}); } catch { /* ignore */ }
+  const t = Date.now(); if (t - (lastPlay[n] || 0) < 90) return; lastPlay[n] = t;
+  try { const a = getSound(n).cloneNode(); a.volume = VOL[n] ?? .6; a.play().catch(() => {}); } catch { /* ignore */ }
+}
+setTimeout(() => SND.forEach(getSound), 1500);
+// эффекты на весь экран (effects.js)
+function fx(name) { if (settings.effects && name && window.NMSFx) NMSFx.run(name); }
+function burstAt(el, emoji, n) {
+  if (!settings.effects || !el || !window.NMSFx) return;
+  const r = el.getBoundingClientRect(); NMSFx.burst(r.left + r.width / 2, r.top + r.height / 2, emoji, n);
+}
+// плавная смена темы «кругом» от точки нажатия
+function withReveal(e, fn) {
+  if (!document.startViewTransition || !settings.effects || matchMedia('(prefers-reduced-motion: reduce)').matches) return fn();
+  const x = e?.clientX ?? innerWidth / 2; const y = e?.clientY ?? innerHeight / 2;
+  const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  const t = document.startViewTransition(fn);
+  t.ready.then(() => document.documentElement.animate(
+    { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+    { duration: 600, easing: 'cubic-bezier(.4,0,.2,1)', pseudoElement: '::view-transition-new(root)' })).catch(() => {});
 }
 function vibrate(ms = 15) { try { navigator.vibrate?.(ms); } catch { /* ignore */ } }
 
@@ -357,6 +385,7 @@ function onLoggedIn(r) {
 }
 
 async function logout(silent) {
+  await disablePush().catch(() => {});
   if (!silent) { try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ } }
   localStorage.removeItem('nms_token');
   S.socket?.disconnect();
@@ -382,7 +411,10 @@ async function startApp() {
   renderLayout();
   connectSocket();
   loadFriends();
-  requestNotify();
+  requestNotify().then(setupPush);
+  const qc = Number(new URLSearchParams(location.search).get('chat'));
+  if (qc) { history.replaceState(null, '', location.pathname); setTimeout(() => openChat(qc), 300); }
+  NP?.launchChat?.().then((r) => r?.chatId && setTimeout(() => openChat(Number(r.chatId)), 300)).catch(() => {});
 }
 
 function renderLayout() {
@@ -482,13 +514,18 @@ function chatItemHtml(c, i) {
     ${avatarHtml(chatAvatarObj(c), '', c.type === 'private' && c.peer?.online)}
     <div class="info">
       <div class="row"><div class="name">${icon}${esc(chatTitle(c))}${c.muted ? ic('bellOff', 14) : ''}</div><div class="time">${ticks}${listTime(m?.createdAt || c.createdAt)}</div></div>
-      <div class="row"><div class="preview">${prev}</div>${c.unread ? `<span class="badge ${c.muted ? 'muted' : ''}">${c.unread > 999 ? '999+' : c.unread}</span>` : c.pinned ? ic('pin', 16, 'pin-ic') : ''}</div>
+      <div class="row"><div class="preview">${prev}</div>${c.unread ? `<span class="badge ${c.muted ? 'muted' : ''} ${bumpBadge(c) ? 'bump' : ''}">${c.unread > 999 ? '999+' : c.unread}</span>` : c.pinned ? ic('pin', 16, 'pin-ic') : ''}</div>
     </div></div>`;
 }
 
+const prevUnread = new Map();
+function bumpBadge(c) { const was = prevUnread.get(c.id); prevUnread.set(c.id, c.unread); return was !== undefined && c.unread > was; }
 let listAnimated = false;
 function renderChatList(animate) {
   const el = $('#chat-list'); if (!el) return;
+  // FLIP: запоминаем, где были чаты, чтобы плавно переставить их
+  const before = new Map();
+  if (!animate && settings.effects) $$('.chat-item[data-id]', el).forEach((x) => before.set(x.dataset.id, x.getBoundingClientRect().top));
   const q = S.query.toLowerCase();
   let list = [...S.chats.values()];
   let html = '';
@@ -523,6 +560,13 @@ function renderChatList(animate) {
   el.innerHTML = html;
   if (!animate && listAnimated) $$('.chat-item', el).forEach((x) => x.style.animation = 'none');
   listAnimated = true;
+  if (before.size) {
+    $$('.chat-item[data-id]', el).forEach((x) => {
+      const was = before.get(x.dataset.id); if (was === undefined) return;
+      const dy = was - x.getBoundingClientRect().top;
+      if (Math.abs(dy) > 2) x.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.9,.25,1.1)' });
+    });
+  }
   $$('.chat-item[data-id]', el).forEach((x) => {
     x.onclick = () => openChat(Number(x.dataset.id));
     x.oncontextmenu = (e) => { e.preventDefault(); chatItemMenu(Number(x.dataset.id), e.clientX, e.clientY); };
@@ -740,11 +784,16 @@ function openSettings() {
         <div class="colors">${ACCENTS.map(([a, b], i) => `<button data-c="${i}" class="${settings.accent === i ? 'on' : ''}" style="background:linear-gradient(135deg,${a},${b})"></button>`).join('')}</div>` : ''}
         <div style="padding:0 16px;color:var(--text-2);font-size:13px">Размер текста: <b id="fs-v">${settings.fontSize}</b></div>
         <input type="range" class="range" id="st-fs" min="13" max="20" step="0.5" value="${settings.fontSize}">
+        <button class="action-row" data-s="effects">${ic('smile')}<span class="grow">Эффекты и анимации</span><span class="switch ${settings.effects ? 'on' : ''}"></span></button>
+        <button class="action-row" id="st-fx">${ic('play')}<span class="grow">Показать эффект</span><span style="font-size:20px">🎊</span></button>
       </div>
       <div class="section-title">Уведомления и звуки</div>
       <div class="info-list">
         <button class="action-row" data-s="sounds">${ic('volume')}<span class="grow">Звуки (ElevenLabs)</span><span class="switch ${settings.sounds ? 'on' : ''}"></span></button>
+        <button class="action-row" id="st-listen">${ic('play')}<span class="grow">Послушать звуки</span></button>
         <button class="action-row" data-s="notify">${ic('bell')}<span class="grow">Уведомления</span><span class="switch ${settings.notify ? 'on' : ''}"></span></button>
+        <button class="action-row" data-s="bgNotify">${ic('bell')}<div class="grow"><div>Когда приложение закрыто</div><div style="color:var(--text-2);font-size:13px">${L('Сообщения придут, даже если вы вышли', 'Маляву получишь, даже если свалил')}</div></div><span class="switch ${settings.bgNotify ? 'on' : ''}"></span></button>
+        ${NP ? `<button class="action-row" id="st-batt">${ic('lock')}<div class="grow"><div>Работа в фоне</div><div style="color:var(--text-2);font-size:13px" id="batt-st">Проверяю…</div></div></button>` : ''}
         <button class="action-row" data-s="enterSend">${ic('send')}<span class="grow">Отправка по Enter</span><span class="switch ${settings.enterSend ? 'on' : ''}"></span></button>
       </div>
       <div class="section-title">Аккаунт</div>
@@ -764,15 +813,20 @@ function openSettings() {
       if (v === null) return;
       try { S.me = await api('/api/me', { method: 'PATCH', body: { [k]: v } }); draw(); } catch (e) { toast(e.message); }
     });
-    $$('[data-t]', body).forEach((b) => b.onclick = () => { settings.theme = b.dataset.t; saveSettings(); draw(); });
-    $$('[data-sty]', body).forEach((b) => b.onclick = () => { settings.style = b.dataset.sty; saveSettings(); play('welcome'); draw(); refreshTexts(); });
+    $$('[data-t]', body).forEach((b) => b.onclick = (e) => withReveal(e, () => { settings.theme = b.dataset.t; saveSettings(); draw(); }));
+    $$('[data-sty]', body).forEach((b) => b.onclick = (e) => { withReveal(e, () => { settings.style = b.dataset.sty; saveSettings(); draw(); refreshTexts(); }); play('welcome'); });
+    $('#st-listen').onclick = () => { ['send', 'inchat', 'incoming', 'reaction', 'notify', 'friend'].forEach((n, i) => setTimeout(() => play(n), i * 900)); };
+    $('#st-fx').onclick = (e) => { const all = NMSFx.LIST.map((x) => x[0]); fx(all[(Number(e.currentTarget.dataset.i || 0)) % all.length]); e.currentTarget.dataset.i = Number(e.currentTarget.dataset.i || 0) + 1; };
+    $('#st-batt')?.addEventListener('click', () => NP.requestBattery().catch(() => {}));
+    if (NP) NP.batteryStatus().then((r) => { const el = $('#batt-st'); if (el) el.textContent = r.ignoring ? 'Разрешено ✅' : 'Нажмите, чтобы уведомления не задерживались'; }).catch(() => {});
     $('#st-id').onclick = () => copyId();
     $$('[data-c]', body).forEach((b) => b.onclick = () => { settings.accent = Number(b.dataset.c); saveSettings(); play('pop'); draw(); });
     $('#st-fs').oninput = (e) => { settings.fontSize = Number(e.target.value); $('#fs-v').textContent = settings.fontSize; saveSettings(); };
     $$('[data-s]', body).forEach((b) => b.onclick = () => {
       const k = b.dataset.s; settings[k] = !settings[k]; saveSettings(); $('.switch', b).classList.toggle('on', settings[k]);
       if (k === 'sounds' && settings.sounds) play('incoming');
-      if (k === 'notify' && settings.notify) requestNotify(true);
+      if (k === 'notify' || k === 'bgNotify') { if (settings.notify) requestNotify(true).then(setupPush); else disablePush(); }
+      if (k === 'effects' && settings.effects) fx('confetti');
       if (k === 'slang') { draw(); refreshTexts(); }
     });
     $('#st-pass').onclick = async () => {
@@ -1001,7 +1055,7 @@ async function openChat(id) {
       <div class="chat-bg"></div>
       <header class="chat-head" id="chat-head"></header>
       <div id="pinned-slot"></div>
-      <div class="messages" id="messages"><div class="messages-inner" id="msgs"></div></div>
+      <div class="messages" id="messages"><div class="messages-inner" id="msgs"></div><div class="messages-inner typing-wrap" id="typing-row"></div></div>
       <button class="scroll-down hide" id="scroll-down">${ic('down')}</button>
       <div class="composer-wrap" id="composer-wrap"></div>
     </div>`;
@@ -1012,7 +1066,7 @@ async function openChat(id) {
   $('#scroll-down').onclick = () => scrollBottom(true);
   if (c.type === 'group' || c.type === 'channel') loadMembers(id);
   if (!S.msgs.has(id)) {
-    $('#msgs').innerHTML = '<div style="display:grid;place-items:center;padding:40px"><div class="spinner" style="border-color:rgba(255,255,255,.3);border-top-color:var(--accent)"></div></div>';
+    $('#msgs').innerHTML = `<div class="skel-list">${[62, 40, 75, 52, 34, 68, 46].map((w, i) => `<div class="skel ${i % 3 === 1 ? 'out' : ''}" style="width:${w}%;animation-delay:${i * 60}ms"></div>`).join('')}</div>`;
     try {
       const list = await api(`/api/chats/${id}/messages?limit=50`);
       S.msgs.set(id, list); S.hasMore.set(id, list.length === 50);
@@ -1021,6 +1075,12 @@ async function openChat(id) {
   if (S.current !== id) return;
   S.unreadMark = c.unread ? c.lastReadId : null;
   renderMessages({ initial: true });
+  renderTyping();
+  // эффект из непрочитанного сообщения проигрываем при входе в чат
+  if (S.unreadMark !== null) {
+    const fm = [...S.msgs.get(id)].reverse().find((m) => m.effect && m.id > S.unreadMark && m.userId !== S.me.id);
+    if (fm) setTimeout(() => fx(fm.effect), 350);
+  }
   markRead();
 }
 
@@ -1122,7 +1182,8 @@ function messageHtml(m, prev, next, c, animate) {
   if (m.forwardedFrom) inner += `<div class="fwd">${ic('forward', 14)}Переслано от <b>${esc(m.forwardedFrom)}</b></div>`;
   if (m.replyTo) inner += `<div class="reply-quote" data-jump="${m.replyTo.id}"><div class="rq-body"><div class="rq-name">${esc(m.replyTo.author || 'Сообщение')}</div><div class="rq-text">${esc(previewText(m.replyTo))}</div></div></div>`;
   const status = !out ? '' : m.pending ? ic('clock', 15, 'clock') : ic(c.othersReadId >= m.id || c.type === 'saved' ? 'checks' : 'check', 16, c.othersReadId >= m.id ? 'read' : '');
-  const meta = (over) => `<span class="meta ${over ? 'over' : ''}">${m.editedAt && !m.deleted ? '<span class="edited">изм.</span>' : ''}${hm(m.createdAt)}${status}</span>`;
+  const fxBtn = m.effect && !m.deleted ? `<button class="fx-replay" data-fx="${esc(m.effect)}" title="Повторить эффект">✨</button>` : '';
+  const meta = (over) => `<span class="meta ${over ? 'over' : ''}">${fxBtn}${m.editedAt && !m.deleted ? '<span class="edited">изм.</span>' : ''}${hm(m.createdAt)}${status}</span>`;
   if (m.deleted) { cls += ' deleted'; inner += `<span class="text">🗑 Сообщение удалено</span>${meta()}`; }
   else if (m.type === 'image' || m.type === 'video') {
     cls += ' media';
@@ -1153,7 +1214,7 @@ function messageHtml(m, prev, next, c, animate) {
   if (m.reactions?.length) {
     const g = {};
     m.reactions.forEach((r) => { g[r.emoji] = g[r.emoji] || { n: 0, mine: false }; g[r.emoji].n++; if (r.user_id === S.me.id) g[r.emoji].mine = true; });
-    inner += `<div class="reactions">${Object.entries(g).map(([e, v]) => `<button class="reaction ${v.mine ? 'mine' : ''}" data-react="${esc(e)}">${e}<span>${v.n}</span></button>`).join('')}</div>`;
+    inner += `<div class="reactions">${Object.entries(g).map(([e, v]) => `<button class="reaction ${v.mine ? 'mine' : ''} ${S.reactAnim && S.reactAnim.id === m.id && S.reactAnim.emoji === e ? 'pop' : ''}" data-react="${esc(e)}">${e}<span>${v.n}</span></button>`).join('')}</div>`;
   }
   const av = showAvatar ? `<div class="avatar-slot">${last ? avatarHtml(au, 'sm') : ''}</div>` : '';
   return `<div class="msg-row ${out ? 'out' : 'in'} ${first ? 'first' : ''} ${last ? 'last' : ''} ${animate ? 'anim' : ''}" data-id="${m.id}">${av}<div class="${cls}">${inner}</div></div>`;
@@ -1191,6 +1252,7 @@ function renderMessages(opts = {}) {
     html += messageHtml(m, list[i - 1], list[i + 1], c, opts.animateId === m.id);
   });
   el.innerHTML = html;
+  S.reactAnim = null;
   $('#say-hi')?.addEventListener('click', () => sendMessage({ type: 'sticker', text: '👋' }));
   bindMessages(el);
   if (opts.initial) {
@@ -1208,8 +1270,22 @@ function bindMessages(el) {
     const bubble = $('.bubble', row);
     bubble.oncontextmenu = (e) => { e.preventDefault(); messageMenu(id, e.clientX, e.clientY); };
     longPress(bubble, (e) => messageMenu(id, e.clientX, e.clientY));
-    bubble.ondblclick = (e) => { if (!e.target.closest('a,button,video')) react(id, '❤️'); };
+    bubble.ondblclick = (e) => {
+      if (e.target.closest('a,button,video')) return;
+      if (settings.effects && window.NMSFx) NMSFx.burst(e.clientX, e.clientY, '❤️', 10);
+      react(id, '❤️', true);
+    };
+    if (bubble.classList.contains('big-emoji') || bubble.classList.contains('sticker-b')) {
+      bubble.onclick = (e) => {
+        if (e.target.closest('button')) return;
+        const t = ($('.sticker', bubble) || $('.text', bubble))?.textContent || '';
+        const em = Intl.Segmenter ? [...new Intl.Segmenter().segment(t.trim())][0]?.segment : Array.from(t.trim())[0];
+        bubble.classList.remove('wiggle'); void bubble.offsetWidth; bubble.classList.add('wiggle');
+        if (em) { burstAt(bubble, em, 10); play('reaction'); }
+      };
+    }
   });
+  $$('[data-fx]', el).forEach((b) => b.onclick = (e) => { e.stopPropagation(); fx(b.dataset.fx); });
   $$('[data-view]', el).forEach((img) => img.onclick = () => openViewer(img.dataset.view));
   $$('[data-jump]', el).forEach((q) => q.onclick = () => jumpTo(Number(q.dataset.jump)));
   $$('[data-react]', el).forEach((b) => b.onclick = () => react(b.closest('.msg-row').dataset.id, b.dataset.react));
@@ -1310,8 +1386,14 @@ function messageMenu(id, x, y) {
   obs.observe(layer, { childList: true });
 }
 
-function react(id, emoji) {
-  vibrate(10); play('pop');
+function react(id, emoji, noBurst) {
+  vibrate(10); play('reaction');
+  const m = findMsg(id);
+  const mine = m?.reactions?.some((r) => r.user_id === S.me.id && r.emoji === emoji);
+  if (!mine) {
+    S.reactAnim = { id: Number(id), emoji };
+    if (!noBurst) burstAt($(`.msg-row[data-id="${id}"] .bubble`), emoji, 9);
+  }
   S.socket.emit('message:react', { id: Number(id), emoji }, (r) => !r.ok && toast(r.error));
 }
 
@@ -1360,7 +1442,7 @@ function renderComposer() {
           <button class="icon-btn" id="attach-btn" title="Прикрепить">${ic('attach')}</button>
         </div>
       </div>
-      <button class="send-btn" id="send-btn" title="Отправить">${ic('mic', 26, 'ic-mic')}${ic('send', 26, 'ic-send')}</button>
+      <button class="send-btn" id="send-btn" title="Отправить (удерживайте — эффекты)">${ic('mic', 26, 'ic-mic')}${ic('send', 26, 'ic-send')}</button>
     </div>`;
   const input = $('#input');
   input.value = S.drafts[c.id] || '';
@@ -1382,7 +1464,14 @@ function renderComposer() {
     const f = [...(e.clipboardData?.files || [])][0];
     if (f) { e.preventDefault(); sendFile(f); }
   };
-  $('#send-btn').onclick = () => { if (recorder) return stopRecording(true); input.value.trim() || S.edit ? submitInput() : startRecording(); };
+  const sb = $('#send-btn');
+  sb.onclick = () => { if (sb.dataset.lp) return; if (recorder) return stopRecording(true); input.value.trim() || S.edit ? submitInput() : startRecording(); };
+  const fxMenu = (e) => { if (!input.value.trim() || S.edit || recorder) return; e.preventDefault?.(); openFxPicker(); };
+  sb.oncontextmenu = fxMenu;
+  let lpT;
+  sb.addEventListener('touchstart', () => { lpT = setTimeout(() => { if (input.value.trim() && !S.edit && !recorder) { sb.dataset.lp = '1'; vibrate(25); openFxPicker(); setTimeout(() => delete sb.dataset.lp, 600); } }, 420); }, { passive: true });
+  sb.addEventListener('touchend', () => clearTimeout(lpT));
+  sb.addEventListener('touchmove', () => clearTimeout(lpT), { passive: true });
   $('#attach-btn').onclick = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     showMenu([
@@ -1426,7 +1515,9 @@ function submitInput() {
   if (!text) return;
   // длинный текст режем на части
   const parts = text.match(/[\s\S]{1,4096}/g);
-  parts.forEach((p, i) => sendMessage({ type: 'text', text: p, replyTo: i === 0 ? S.reply?.id : undefined }));
+  const effect = S.nextEffect || (settings.effects && window.NMSFx ? NMSFx.detect(text) : null);
+  S.nextEffect = null;
+  parts.forEach((p, i) => sendMessage({ type: 'text', text: p, replyTo: i === 0 ? S.reply?.id : undefined, effect: i === 0 && effect ? effect : undefined }));
   input.value = ''; S.drafts[S.current] = ''; S.reply = null; drawBar(); autoGrow(); updateSendBtn();
   closeEmoji();
 }
@@ -1436,7 +1527,7 @@ function addPending(chatId, data) {
   const m = {
     id: `tmp${++tmpSeq}`, chatId, userId: S.me.id, type: data.type, text: data.text || '', fileUrl: data.fileUrl, fileName: data.fileName,
     fileSize: data.fileSize, duration: data.duration, replyTo: data.replyTo ? (() => { const r = findMsg(data.replyTo); return r ? { id: r.id, author: authorOf(r).name, type: r.type, text: r.text } : null; })() : null,
-    createdAt: Date.now(), pending: true, reactions: [], progress: data.progress,
+    createdAt: Date.now(), pending: true, reactions: [], progress: data.progress, effect: data.effect,
   };
   if (!S.msgs.has(chatId)) S.msgs.set(chatId, []);
   S.msgs.get(chatId).push(m);
@@ -1447,6 +1538,9 @@ function sendMessage(data, existing) {
   const chatId = S.current; if (!chatId) return;
   const pm = existing || addPending(chatId, data);
   play('send'); vibrate(8);
+  const sb = $('#send-btn');
+  if (sb) { sb.classList.remove('fly'); void sb.offsetWidth; sb.classList.add('fly'); setTimeout(() => sb.classList.remove('fly'), 600); }
+  if (data.effect) setTimeout(() => fx(data.effect), 120);
   emitSend({ ...data, chatId }, pm);
 }
 function emitSend(payload, pm) {
@@ -1455,6 +1549,7 @@ function emitSend(payload, pm) {
     const i = list.indexOf(pm);
     if (!r.ok) {
       if (i >= 0) list.splice(i, 1);
+      play('error'); vibrate([30, 40, 30]);
       toast(r.error || 'Не удалось отправить');
     } else if (i >= 0) {
       if (list.some((m) => m.id === r.message.id)) list.splice(i, 1); else list[i] = r.message;
@@ -1540,7 +1635,7 @@ async function startRecording() {
   const data = new Uint8Array(an.frequencyBinCount);
   recorder = { rec, stream, ctx, started, chunks, chatId, mime: rec.mimeType || mime };
   rec.start(250);
-  vibrate(30); play('pop');
+  vibrate(30); play('record');
   const row = $('#comp-row');
   row.dataset.html = row.innerHTML;
   row.innerHTML = `<div class="rec-bar"><span class="rec-dot"></span><span class="t" id="rec-t">0:00</span><div class="lvl" id="lvl"></div><button class="cancel" id="rec-cancel">Отмена</button></div>`;
@@ -1789,8 +1884,11 @@ function connectSocket() {
       } else list.push(m);
       if (S.current === m.chatId) {
         const bottom = isAtBottom();
+        S.typing.get(m.chatId)?.delete(m.userId); renderTyping();
         renderMessages({ animateId: m.id, smooth: true });
         if (bottom) markRead();
+        else { const sd = $('#scroll-down'); sd?.classList.remove('bump'); void sd?.offsetWidth; sd?.classList.add('bump'); }
+        if (m.effect && m.userId !== S.me.id && document.visibilityState === 'visible') setTimeout(() => fx(m.effect), 200);
       }
     }
     // очистить индикатор печати автора
@@ -1801,8 +1899,16 @@ function connectSocket() {
   s.on('message:update', (m) => {
     const list = S.msgs.get(m.chatId); if (!list) return;
     const i = list.findIndex((x) => x.id === m.id); if (i < 0) return;
+    const old = list[i];
     list[i] = m;
-    if (S.current === m.chatId) renderMessages();
+    if (S.current !== m.chatId) return;
+    // новая реакция — подпрыгивает
+    const added = (m.reactions || []).find((r) => !(old.reactions || []).some((o) => o.user_id === r.user_id && o.emoji === r.emoji));
+    if (added) { S.reactAnim = { id: m.id, emoji: added.emoji }; if (added.user_id !== S.me.id) { play('reaction'); burstAt($(`.msg-row[data-id="${m.id}"] .bubble`), added.emoji, 7); } }
+    // удаление — «пуф»
+    const row = $(`.msg-row[data-id="${m.id}"]`);
+    if (m.deleted && !old.deleted && row && settings.effects) { row.classList.add('poof'); setTimeout(() => renderMessages(), 420); }
+    else renderMessages();
   });
 
   s.on('chat:update', (c) => {
@@ -1839,7 +1945,7 @@ function connectSocket() {
 
   s.on('friends:update', (d) => { S.friends = d; updateFriendBadge(); window.__friendsRedraw?.(); });
   s.on('friends:request', (u) => {
-    play('incoming'); vibrate([20, 60, 20]);
+    play('friend'); vibrate([20, 60, 20]);
     toast('', { html: `${avatarHtml(u, 'sm')}<div class="tb"><div class="tn">${esc(u.name)}</div><div class="tt">${L('хочет добавить вас в друзья', 'хочет в твои пацаны')} · ID ${esc(u.publicId)}</div></div>`, onClick: openFriends, time: 6000 });
   });
   s.on('friends:accepted', (u) => {
@@ -1858,7 +1964,27 @@ function connectSocket() {
 }
 function refreshTyping(chatId) {
   renderChatList();
-  if (S.current === chatId) renderChatHead();
+  if (S.current === chatId) { renderChatHead(); renderTyping(); }
+}
+// «печатает…» — пузырёк с точками прямо в переписке
+function renderTyping() {
+  const el = $('#typing-row'); if (!el) return;
+  const t = S.typing.get(S.current);
+  const who = t ? [...t.values()] : [];
+  const c = S.chats.get(S.current);
+  if (!who.length) {
+    const b = $('.typing-msg', el);
+    if (b && !b.classList.contains('out')) { b.classList.add('out'); setTimeout(() => { if (b.classList.contains('out')) b.remove(); }, 260); }
+    return;
+  }
+  const rec = who.some((w) => w.kind === 'recording');
+  const label = c?.type === 'group' ? `<div class="author">${esc(who.map((w) => w.name).join(', '))}</div>` : '';
+  const html = `${label}<span class="tdots ${rec ? 'rec' : ''}">${rec ? '🎤 ' : ''}<i></i><i></i><i></i></span>`;
+  let b = $('.typing-msg', el);
+  const bottom = isAtBottom();
+  if (!b || b.classList.contains('out')) { el.innerHTML = '<div class="msg-row in first last typing-msg"><div class="bubble"></div></div>'; b = $('.typing-msg', el); }
+  $('.bubble', b).innerHTML = html;
+  if (bottom) scrollBottom(true);
 }
 function updateTicks() {
   const c = S.chats.get(S.current); if (!c) return;
@@ -1873,6 +1999,73 @@ function updateTicks() {
 }
 
 // ─────────── Уведомления ───────────
+const NP = window.Capacitor?.Plugins?.NmsPush;
+NP?.addListener?.('open', (d) => d?.chatId && openChat(Number(d.chatId)));
+navigator.serviceWorker?.addEventListener?.('message', (e) => { if (e.data?.type === 'open-chat' && e.data.chatId) openChat(Number(e.data.chatId)); });
+function b64u(str) {
+  const pad = '='.repeat((4 - (str.length % 4)) % 4);
+  const raw = atob((str + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
+}
+// Уведомления, когда приложение закрыто: Android — фоновый сервис, браузер — Web Push
+async function setupPush() {
+  if (!S.token) return;
+  if (!settings.notify || !settings.bgNotify) return disablePush();
+  if (isNative) {
+    if (!NP) return;
+    try {
+      await NP.start({ server: SERVER || location.origin, token: S.token });
+      if (!localStorage.getItem('nms_batt_asked')) {
+        const r = await NP.batteryStatus();
+        if (!r.ignoring) {
+          localStorage.setItem('nms_batt_asked', '1');
+          toast('', { html: `<div style="font-size:26px">🔔</div><div class="tb"><div class="tn">${L('Чтобы сообщения приходили сразу', 'Чтоб малявы долетали сразу')}</div><div class="tt">Нажмите и разрешите работу в фоне</div></div>`, onClick: () => NP.requestBattery(), time: 9000 });
+        }
+      }
+    } catch (e) { console.warn('NmsPush', e); }
+    return;
+  }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+  try {
+    const reg = await navigator.serviceWorker.register('sw.js');
+    if (Notification.permission !== 'granted') return;
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { key } = await api('/api/push/key');
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(key) });
+    }
+    await api('/api/push/subscribe', { body: { subscription: sub.toJSON() } });
+  } catch (e) { console.warn('push', e); }
+}
+async function disablePush() {
+  if (isNative) { if (NP) await NP.stop().catch(() => {}); return; }
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    const sub = await reg?.pushManager?.getSubscription();
+    if (sub) {
+      if (S.token) await api('/api/push/unsubscribe', { body: { endpoint: sub.endpoint } }).catch(() => {});
+      await sub.unsubscribe();
+    }
+  } catch { /* ignore */ }
+}
+// выбор эффекта для сообщения (удерживать кнопку отправки)
+function openFxPicker() {
+  closeMenus();
+  const btn = $('#send-btn'); if (!btn) return;
+  const r = btn.getBoundingClientRect();
+  const bd = document.createElement('div'); bd.className = 'backdrop';
+  const m = document.createElement('div'); m.className = 'menu fx-menu';
+  m.innerHTML = `<div class="fx-title">${L('Отправить с эффектом', 'Отправить с понтом')}</div>` + NMSFx.LIST.map(([k, e, n], i) =>
+    `<button data-fx-pick="${k}" style="animation-delay:${i * 35}ms"><span class="fx-e">${e}</span><span>${n}</span></button>`).join('');
+  layer.append(bd, m);
+  const mr = m.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.right - mr.width, innerWidth - mr.width - 8)) + 'px';
+  m.style.top = Math.max(8, r.top - mr.height - 10) + 'px';
+  m.style.transformOrigin = 'bottom right';
+  bd.onclick = closeMenus; bd.oncontextmenu = (e) => { e.preventDefault(); closeMenus(); };
+  $$('[data-fx-pick]', m).forEach((b) => b.onclick = () => { closeMenus(); S.nextEffect = b.dataset.fxPick; submitInput(); });
+}
 async function requestNotify(force) {
   if (!settings.notify) return;
   const LN = window.Capacitor?.Plugins?.LocalNotifications;
@@ -1885,9 +2078,11 @@ let notifId = 1;
 function notifyMessage(m) {
   const c = S.chats.get(m.chatId); if (!c) return;
   const visible = document.visibilityState === 'visible' && document.hasFocus();
-  if (S.current === m.chatId && visible) { play('pop'); return; }
+  if (S.current === m.chatId && visible) { play('inchat'); return; }
   if (c.muted) return;
-  play('incoming'); vibrate([20, 60, 20]);
+  // приложение свёрнуто — уведомление покажет нативный фоновый сервис (со своим звуком)
+  if (!visible && isNative && NP && settings.notify && settings.bgNotify) return;
+  play(visible ? 'incoming' : 'notify'); vibrate([20, 60, 20]);
   const author = authorOf(m);
   const title = c.type === 'private' ? author.name : chatTitle(c);
   const body = (c.type === 'group' ? author.name + ': ' : '') + previewText(m);

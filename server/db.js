@@ -19,6 +19,16 @@ function CREATE_EXTRA() {
     created_at INTEGER NOT NULL,
     PRIMARY KEY (from_id, to_id)
   );`);
+  const mcols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
+  if (!mcols.includes('effect')) db.exec('ALTER TABLE messages ADD COLUMN effect TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS push_subs (
+    endpoint TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   for (const u of db.prepare('SELECT id FROM users WHERE public_id IS NULL').all()) {
     db.prepare('UPDATE users SET public_id = ? WHERE id = ?').run(newPublicId(), u.id);
   }

@@ -8,6 +8,8 @@ const { Server } = require('socket.io');
 const { get, all, run, tx, DATA_DIR, newPublicId } = require('./db');
 const mail = require('./mail');
 const persist = require('./persist');
+const notify = require('./notify');
+const EFFECTS = ['confetti', 'hearts', 'fireworks', 'snow', 'fire', 'balloons'];
 
 const PORT = process.env.PORT || 3000;
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -109,6 +111,7 @@ function messageView(m) {
     fileName: m.file_name, fileSize: m.file_size, duration: m.duration,
     replyTo: reply, forwardedFrom: m.forwarded_from,
     editedAt: m.edited_at, deleted: !!m.deleted, createdAt: m.created_at,
+    effect: m.deleted ? null : (m.effect || null),
     reactions,
   };
 }
@@ -149,10 +152,11 @@ function emitChatUpdate(chatId) {
 }
 
 function createMessage(chatId, userId, data) {
-  const r = run(`INSERT INTO messages (chat_id, user_id, type, text, file_url, file_name, file_size, duration, reply_to, forwarded_from, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  const r = run(`INSERT INTO messages (chat_id, user_id, type, text, file_url, file_name, file_size, duration, reply_to, forwarded_from, effect, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
   chatId, userId, data.type || 'text', data.text || '', data.fileUrl || null, data.fileName || null,
-  data.fileSize || null, data.duration || null, data.replyTo || null, data.forwardedFrom || null, now());
+  data.fileSize || null, data.duration || null, data.replyTo || null, data.forwardedFrom || null,
+  EFFECTS.includes(data.effect) ? data.effect : null, now());
   const id = Number(r.lastInsertRowid);
   if (userId) run('UPDATE chat_members SET last_read_id = ?, archived = 0 WHERE chat_id = ? AND user_id = ?', id, chatId, userId);
   const msg = messageView(get('SELECT * FROM messages WHERE id = ?', id));
@@ -160,6 +164,7 @@ function createMessage(chatId, userId, data) {
   run('UPDATE chat_members SET archived = 0 WHERE chat_id = ? AND muted = 0', chatId);
   io.to(`chat:${chatId}`).emit('message:new', msg);
   emitChatUpdate(chatId);
+  try { notify.onMessage(id, (uid) => online.has(uid)); } catch (e) { console.error('notify', e); }
   return msg;
 }
 const systemMessage = (chatId, text) => createMessage(chatId, null, { type: 'system', text });
@@ -281,6 +286,19 @@ app.post('/api/auth/reset', wrap(async (req) => {
 app.post('/api/auth/logout', auth, wrap(async (req) => {
   run('DELETE FROM sessions WHERE token = ?', req.headers.authorization.slice(7));
 }));
+
+// ───────────────────────── уведомления ─────────────────────────
+// Android-сервис держит этот запрос открытым и получает новые сообщения, даже когда приложение закрыто
+app.get('/api/notifications/poll', auth, wrap(async (req) => {
+  const after = Math.max(-1, Number(req.query.after) || 0);
+  const wait = Math.min(50, Math.max(0, Number(req.query.wait) || 0));
+  return notify.poll(req.user.id, after, wait);
+}));
+app.get('/api/push/key', (_req, res) => res.json({ key: notify.publicKey }));
+app.post('/api/push/subscribe', auth, wrap(async (req) => {
+  if (!notify.subscribe(req.user.id, req.body?.subscription)) fail(400, 'Неверная подписка');
+}));
+app.post('/api/push/unsubscribe', auth, wrap(async (req) => { notify.unsubscribe(req.body?.endpoint); }));
 
 // ───────────────────────── профиль и пользователи ─────────────────────────
 app.get('/api/me', auth, wrap(async (req) => me(req.user)));
@@ -659,6 +677,7 @@ io.on('connection', (socket) => {
     const msg = createMessage(chatId, uid, {
       type, text, fileUrl, fileName: clean(d.fileName, 200) || null, fileSize: Number(d.fileSize) || null,
       duration: Number(d.duration) || null, replyTo, forwardedFrom: clean(d.forwardedFrom, 64) || null,
+      effect: d.effect,
     });
     return { message: msg };
   }));

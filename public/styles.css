@@ -833,3 +833,99 @@ svg { flex-shrink: 0; }
 .id-tag { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 [data-style="rayon"] .bubble.big-emoji, [data-style="rayon"] .bubble.sticker-b { box-shadow: none; background: none !important; }
+
+/* ═════════════ Эффекты и новые анимации ═════════════ */
+.fx-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 9999; display: none; }
+.fx-canvas.on { display: block; }
+
+/* смена темы «кругом» */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/* самолётик улетает при отправке */
+.send-btn.fly .ic-send { animation: send-fly .55s var(--ease); }
+@keyframes send-fly {
+  0% { transform: none; }
+  35% { transform: translate(26px, -26px) rotate(-12deg) scale(.6); opacity: 0; }
+  36% { transform: translate(-22px, 22px) scale(.4); opacity: 0; }
+  100% { transform: none; opacity: 1; }
+}
+.send-btn.fly { animation: send-kick .45s var(--spring); }
+@keyframes send-kick { 30% { transform: scale(.84); } }
+
+/* пузырёк «печатает…» */
+.typing-wrap { padding-bottom: 0 !important; }
+.typing-msg { animation: msg-in .35s var(--spring) both; transform-origin: bottom left; }
+.typing-msg.out { animation: typing-out .25s var(--ease) forwards; }
+@keyframes typing-out { to { opacity: 0; transform: scale(.6) translateY(8px); } }
+.typing-msg .bubble { padding: 10px 14px; min-width: 0; }
+.typing-msg .author { font-size: 13px; font-weight: 700; color: var(--accent); margin-bottom: 2px; }
+.tdots { display: inline-flex; gap: 5px; align-items: center; height: 18px; font-size: 14px; }
+.tdots i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-2); animation: tdot 1.2s infinite ease-in-out; }
+.tdots i:nth-child(2) { animation-delay: .15s; } .tdots i:nth-child(3) { animation-delay: .3s; }
+.tdots.rec i { background: var(--danger); }
+@keyframes tdot { 0%, 60%, 100% { transform: translateY(0) scale(.85); opacity: .45; } 30% { transform: translateY(-6px) scale(1); opacity: 1; } }
+
+/* удаление — «пуф» */
+.msg-row.poof .bubble { animation: poof .42s var(--ease) forwards; }
+@keyframes poof {
+  40% { transform: scale(1.06); filter: blur(0); }
+  100% { transform: scale(.4) translateY(-14px); filter: blur(10px); opacity: 0; }
+}
+
+/* реакции и бейджи подпрыгивают */
+.reaction.pop { animation: react-pop .55s var(--spring); }
+@keyframes react-pop { 0% { transform: scale(0) rotate(-25deg); } 60% { transform: scale(1.3) rotate(8deg); } }
+.badge.bump { animation: badge-bump .5s var(--spring); }
+@keyframes badge-bump { 0% { transform: scale(.4); } 50% { transform: scale(1.35); } }
+.scroll-down.bump { animation: sd-bump .6s var(--spring); }
+@keyframes sd-bump { 30% { transform: translateY(-10px) scale(1.1); } }
+
+/* большие эмодзи «желе» при появлении, покачивание по тапу */
+.msg-row.anim .bubble.big-emoji .text { display: inline-block; animation: emoji-jelly .9s var(--spring) both; }
+@keyframes emoji-jelly {
+  0% { transform: scale(0) rotate(-30deg); } 40% { transform: scale(1.25, .85) rotate(8deg); }
+  60% { transform: scale(.9, 1.1) rotate(-4deg); } 80% { transform: scale(1.05, .95); }
+}
+.bubble.wiggle .text, .bubble.wiggle .sticker { display: inline-block; animation: wiggle .6s var(--spring); }
+@keyframes wiggle { 20% { transform: rotate(-14deg) scale(1.15); } 45% { transform: rotate(10deg) scale(1.2); } 70% { transform: rotate(-5deg) scale(1.05); } }
+.bubble.big-emoji, .bubble.sticker-b { cursor: pointer; }
+
+/* кнопка «повторить эффект» в сообщении */
+.fx-replay { border: 0; background: none; padding: 0 4px 0 0; font-size: 12px; cursor: pointer; line-height: 1; animation: fx-glow 2.4s ease-in-out infinite; }
+@keyframes fx-glow { 50% { filter: drop-shadow(0 0 4px gold); transform: scale(1.15); } }
+
+/* меню эффектов */
+.fx-menu { min-width: 210px; padding: 6px; }
+.fx-menu .fx-title { padding: 8px 12px 6px; font-size: 13px; font-weight: 700; color: var(--text-2); }
+.fx-menu button { animation: fx-item .35s var(--spring) both; }
+.fx-menu .fx-e { font-size: 22px; width: 24px; text-align: center; display: inline-block; transition: transform .25s var(--spring); }
+.fx-menu button:hover .fx-e { transform: scale(1.35) rotate(-10deg); }
+@keyframes fx-item { from { opacity: 0; transform: translateX(16px); } }
+
+/* скелетон загрузки переписки */
+.skel-list { display: flex; flex-direction: column; gap: 10px; padding: 18px 0; }
+.skel { height: 42px; border-radius: 16px; align-self: flex-start; animation: skel-in .4s var(--ease) both;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--panel) 70%, transparent) 0%, color-mix(in srgb, var(--panel) 95%, #fff 8%) 50%, color-mix(in srgb, var(--panel) 70%, transparent) 100%);
+  background-size: 200% 100%; }
+.skel.out { align-self: flex-end; }
+.skel::after { content: ''; display: block; height: 100%; border-radius: inherit; background: inherit; animation: shimmer 1.2s linear infinite; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes skel-in { from { opacity: 0; transform: translateY(10px); } }
+[data-style="rayon"] .skel { border-radius: 6px; }
+
+/* общая «живость» интерфейса */
+.chat-item { transition: background .2s, transform .18s var(--spring); }
+.chat-item:active { transform: scale(.98); }
+.icon-btn:active { transform: scale(.86); }
+.avatar { transition: transform .3s var(--spring); }
+.chat-item:hover .avatar { transform: scale(1.05) rotate(-3deg); }
+.reaction { transition: transform .2s var(--spring); }
+.reaction:active { transform: scale(.85); }
+.reaction:hover { transform: scale(1.08); }
+
+/* без эффектов — спокойный режим */
+[data-fx="off"] .msg-row.anim, [data-fx="off"] .msg-row.anim .bubble.big-emoji .text, [data-fx="off"] .reaction.pop,
+[data-fx="off"] .badge.bump, [data-fx="off"] .send-btn.fly, [data-fx="off"] .send-btn.fly .ic-send, [data-fx="off"] .fx-replay { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .fx-replay, .tdots i, .skel::after { animation: none !important; }
+}
