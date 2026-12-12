@@ -159,6 +159,17 @@ const FX = {
         scale: (p) => 1 + 0.15 * Math.sin(p.age * 14) });
     } });
   },
+  stars() {
+    const set = ['⭐', '✨', '🌟', '💫'];
+    for (let i = 0; i < 46; i++) {
+      const a = rnd(0, 6.283); const sp = rnd(120, 520);
+      add({ kind: 'emoji', ch: pick(set), size: rnd(16, 34), x: W / 2, y: H * 0.45, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 160, drag: 1.5,
+        life: rnd(1.4, 2.4), vr: rnd(-3, 3), scale: (p) => Math.min(1, p.age * 6) * (1 + 0.2 * Math.sin(p.age * 12)) });
+    }
+    for (let i = 0; i < 60; i++) {
+      add({ kind: 'dot', x: rnd(0, W), y: rnd(0, H), vx: 0, vy: rnd(-20, -60), r: rnd(1, 2.6), color: pick(['#fff6b0', '#ffd23f', '#ffffff']), glow: 10, life: rnd(1, 2.2), fadeIn: 0.3 });
+    }
+  },
   balloons() {
     const set = ['🎈', '🎈', '🎈', '🎉', '🥳'];
     emitters.push({ t: 0, dur: 1.6, rate: 18, acc: 0, spawn() {
@@ -199,7 +210,7 @@ function detect(text) {
 
 const LIST = [
   ['confetti', '🎊', 'Конфетти'], ['hearts', '💖', 'Сердечки'], ['fireworks', '🎆', 'Салют'],
-  ['snow', '❄️', 'Снег'], ['fire', '🔥', 'Огонь'], ['balloons', '🎈', 'Шарики'],
+  ['snow', '❄️', 'Снег'], ['fire', '🔥', 'Огонь'], ['balloons', '🎈', 'Шарики'], ['stars', '🌟', 'Звёзды'],
 ];
 
 window.NMSFx = { run, burst, detect, LIST };

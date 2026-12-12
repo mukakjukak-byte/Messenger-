@@ -9,7 +9,8 @@ const { get, all, run, tx, DATA_DIR, newPublicId } = require('./db');
 const mail = require('./mail');
 const persist = require('./persist');
 const notify = require('./notify');
-const EFFECTS = ['confetti', 'hearts', 'fireworks', 'snow', 'fire', 'balloons'];
+const EFFECTS = ['confetti', 'hearts', 'fireworks', 'snow', 'fire', 'balloons', 'stars'];
+const assistant = require('./assistant');
 
 const PORT = process.env.PORT || 3000;
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -53,7 +54,8 @@ function publicUser(u) {
   return {
     id: u.id, publicId: u.public_id, name: u.name, username: u.username, bio: u.bio || '',
     avatar: u.avatar, color: u.color,
-    online: online.has(u.id), lastSeen: u.last_seen,
+    online: online.has(u.id) || u.id === assistant.BOT_ID(), lastSeen: u.last_seen,
+    bot: u.id === assistant.BOT_ID() || undefined,
   };
 }
 const me = (u) => ({ ...publicUser(u), email: u.email });
@@ -165,6 +167,7 @@ function createMessage(chatId, userId, data) {
   io.to(`chat:${chatId}`).emit('message:new', msg);
   emitChatUpdate(chatId);
   try { notify.onMessage(id, (uid) => online.has(uid)); } catch (e) { console.error('notify', e); }
+  if (userId && userId !== assistant.BOT_ID()) setImmediate(() => { try { assistant.onMessage(msg); } catch (e) { console.error('assistant', e); } });
   return msg;
 }
 const systemMessage = (chatId, text) => createMessage(chatId, null, { type: 'system', text });
@@ -186,6 +189,7 @@ function issueSession(user) {
   const token = newToken();
   run('INSERT INTO sessions (token, user_id, created_at) VALUES (?,?,?)', token, user.id, now());
   ensureSavedChat(user.id);
+  assistant.ensureBotChat(user.id);
   return { token, user: me(userById(user.id)) };
 }
 
@@ -300,6 +304,16 @@ app.post('/api/push/subscribe', auth, wrap(async (req) => {
 }));
 app.post('/api/push/unsubscribe', auth, wrap(async (req) => { notify.unsubscribe(req.body?.endpoint); }));
 
+// ───────────────────────── ассистент Санёк ─────────────────────────
+app.get('/api/assistant/memory', auth, wrap(async (req) => ({
+  enabled: assistant.enabled(), botId: assistant.BOT_ID(),
+  facts: all('SELECT id, fact, created_at AS createdAt FROM bot_memory WHERE user_id = ? ORDER BY id DESC', req.user.id),
+})));
+app.delete('/api/assistant/memory/:id', auth, wrap(async (req) => {
+  if (req.params.id === 'all') run('DELETE FROM bot_memory WHERE user_id = ?', req.user.id);
+  else run('DELETE FROM bot_memory WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
+}));
+
 // ───────────────────────── профиль и пользователи ─────────────────────────
 app.get('/api/me', auth, wrap(async (req) => me(req.user)));
 
@@ -397,7 +411,7 @@ app.post('/api/friends/request', auth, wrap(async (req) => {
   if (get('SELECT 1 FROM blocks WHERE user_id = ? AND blocked_id = ?', u.id, req.user.id)) fail(403, 'Пользователь ограничил заявки');
   const rel = relation(req.user.id, u.id);
   if (rel === 'friend') return { status: 'friend', user: publicUser(u) };
-  if (rel === 'incoming') { makeFriends(req.user.id, u.id); emitFriends(req.user.id, u.id); return { status: 'friend', user: publicUser(u) }; }
+  if (rel === 'incoming' || u.id === assistant.BOT_ID()) { makeFriends(req.user.id, u.id); emitFriends(req.user.id, u.id); return { status: 'friend', user: publicUser(u) }; }
   run('INSERT OR IGNORE INTO friend_requests (from_id, to_id, created_at) VALUES (?,?,?)', req.user.id, u.id, now());
   emitFriends(req.user.id, u.id);
   io.to(`user:${u.id}`).emit('friends:request', publicUser(req.user));
@@ -447,6 +461,7 @@ app.post('/api/blocks/:id', auth, wrap(async (req) => {
 // ───────────────────────── чаты ─────────────────────────
 app.get('/api/chats', auth, wrap(async (req) => {
   ensureSavedChat(req.user.id);
+  assistant.ensureBotChat(req.user.id);
   return all('SELECT chat_id FROM chat_members WHERE user_id = ?', req.user.id)
     .map((r) => chatView(r.chat_id, req.user.id)).filter(Boolean);
 }));
@@ -773,6 +788,8 @@ io.on('connection', (socket) => {
     if (u) broadcastUser(u);
   });
 });
+
+assistant.init({ io, createMessage, emitChatUpdate, joinRoom, messageView });
 
 server.listen(PORT, () => {
   console.log(`Н-Мс запущен: http://localhost:${PORT}`);

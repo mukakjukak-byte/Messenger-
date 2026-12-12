@@ -12,6 +12,7 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "express": "^5.1.0",
     "nodemailer": "^7.0.0",
     "pg": "^8.23.1",

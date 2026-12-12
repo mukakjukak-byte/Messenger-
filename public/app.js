@@ -119,6 +119,7 @@ function initials(name) {
 }
 function avatarHtml(o, size = '', online = false) {
   if (!o) return `<div class="avatar ${size} c5">?</div>`;
+  if (o.bot) return `<div class="avatar ${size} bot-av"><span>😎</span>${online ? '<span class="dot"></span>' : ''}</div>`;
   if (o.type === 'saved') return `<div class="avatar ${size} saved-av">${ic('bookmark', size === 'lg' ? 56 : size === 'sm' ? 20 : 26)}</div>`;
   const img = o.avatar ? ` style="background-image:url('${esc(src(o.avatar))}')"` : '';
   const txt = o.avatar ? '' : initials(o.name || o.title);
@@ -160,7 +161,7 @@ const L = (normal, slang) => (settings.slang ? slang : normal);
 // ─────────── Звуки (сгенерированы в ElevenLabs) ───────────
 // send — отправка, incoming — сообщение в другом чате, inchat — в открытом чате, notify — уведомление,
 // reaction — реакция, friend — заявка в друзья, record — запись голосового, error — ошибка
-const SND = ['send', 'incoming', 'notify', 'inchat', 'reaction', 'friend', 'record', 'error', 'pop', 'welcome'];
+const SND = ['send', 'incoming', 'notify', 'inchat', 'reaction', 'friend', 'record', 'error', 'pop', 'welcome', 'bot', 'botthink', 'botsearch', 'bothello', 'botremember'];
 const RAYON_SND = ['send', 'incoming', 'notify', 'friend', 'pop', 'welcome'];
 const sounds = {};
 function getSound(n) {
@@ -168,7 +169,7 @@ function getSound(n) {
   if (!sounds[u]) { const a = new Audio(u); a.preload = 'auto'; sounds[u] = a; }
   return sounds[u];
 }
-const VOL = { send: .45, incoming: .7, notify: .75, inchat: .4, reaction: .5, friend: .7, record: .55, error: .5, pop: .45, welcome: .6 };
+const VOL = { bot: .6, botthink: .35, botsearch: .4, bothello: .8, botremember: .8, send: .45, incoming: .7, notify: .75, inchat: .4, reaction: .5, friend: .7, record: .55, error: .5, pop: .45, welcome: .6 };
 const lastPlay = {};
 function play(n) {
   if (!settings.sounds) return;
@@ -199,7 +200,7 @@ const S = {
   token: localStorage.getItem('nms_token'), me: null, chats: new Map(), current: null,
   msgs: new Map(), hasMore: new Map(), users: new Map(), members: new Map(), typing: new Map(),
   folder: 'all', query: '', globalResults: [], reply: null, edit: null, drafts: {}, socket: null, config: {},
-  showArchive: false, connected: false, friends: { friends: [], incoming: [], outgoing: [] },
+  showArchive: false, connected: false, botStatus: new Map(), friends: { friends: [], incoming: [], outgoing: [] },
 };
 
 async function api(path, opts = {}) {
@@ -1074,6 +1075,7 @@ async function openChat(id) {
   }
   if (S.current !== id) return;
   S.unreadMark = c.unread ? c.lastReadId : null;
+  if (isBotChat(c) && !localStorage.getItem('nms_bot_hello')) { localStorage.setItem('nms_bot_hello', '1'); setTimeout(() => { play('bothello'); fx('stars'); }, 400); }
   renderMessages({ initial: true });
   renderTyping();
   // эффект из непрочитанного сообщения проигрываем при входе в чат
@@ -1098,6 +1100,11 @@ function chatStatus(c) {
   if (c.type === 'saved') return { text: L('ваши заметки', 'твоя заначка'), cls: '' };
   if (c.type === 'private') {
     if (c.blocked) return { text: 'заблокирован', cls: '' };
+    if (c.peer?.bot) {
+      const bs = S.botStatus.get(c.id);
+      if (bs) return { text: BOT_STATUS[bs] || 'думает', cls: 'typing', dots: true };
+      return { text: L('ИИ-ассистент · всегда на связи', 'ИИ · всегда на районе'), cls: 'online' };
+    }
     return { text: lastSeen(c.peer), cls: c.peer?.online ? 'online' : '' };
   }
   const n = c.membersCount;
@@ -1243,6 +1250,7 @@ function renderMessages(opts = {}) {
       <div style="opacity:.85;font-size:14px">${c.type === 'saved' ? 'Пересылайте сюда сообщения и храните заметки' : 'Отправьте сообщение или стикер'}</div>
       ${c.type === 'private' ? `<button class="btn" id="say-hi" style="margin-top:14px">👋 ${L('Помахать', 'Поздороваться')}</button>` : ''}</div></div>`;
   }
+  if (isBotChat(c)) html = `<div class="bot-banner"><span>🕐</span><div>${L('Переписка с Саньком удаляется через сутки. Важное он запоминает навсегда.', 'Базар с Саньком стирается через сутки. Важное он запоминает навсегда.')} <button class="link" id="bot-mem">Что он помнит?</button></div></div>` + (list.length ? '' : html);
   let lastDay = null;
   list.forEach((m, i) => {
     if (!sameDay(m.createdAt, lastDay || 0)) { html += `<div class="date-chip">${dayLabel(m.createdAt)}</div>`; lastDay = m.createdAt; }
@@ -1253,6 +1261,7 @@ function renderMessages(opts = {}) {
   });
   el.innerHTML = html;
   S.reactAnim = null;
+  $('#bot-mem')?.addEventListener('click', openBotMemory);
   $('#say-hi')?.addEventListener('click', () => sendMessage({ type: 'sticker', text: '👋' }));
   bindMessages(el);
   if (opts.initial) {
@@ -1736,7 +1745,10 @@ async function openChatInfo(id) {
     const st = chatStatus(cc);
     let html = `<div class="profile-top"><div id="ci-av" style="display:inline-block">${avatarHtml(chatAvatarObj(cc), 'lg').replace('class="avatar', `class="avatar ${isGroup && admin ? 'editable' : ''}`)}</div>
       <div class="pn">${esc(chatTitle(cc))}</div><div class="ps ${st.cls}">${esc(st.text)}</div></div>`;
-    if (c.type === 'private' && user) {
+    if (c.type === 'private' && user && user.bot) {
+      html += `<div class="info-list"><button class="action-row" id="ci-mem">🧠<span class="grow">Что Санёк помнит обо мне</span></button>
+        <div class="info-row">${ic('info')}<div><div class="v">${esc(user.bio || '')}</div><div class="k">Переписка удаляется через сутки · ID ${esc(user.publicId || '')}</div></div></div></div>`;
+    } else if (c.type === 'private' && user) {
       const relTxt = { friend: L('В друзьях', 'Свой ✓'), outgoing: 'Заявка ушла', incoming: 'Принять заявку', none: L('В друзья', 'В пацаны') }[user.relation] || 'В друзья';
       html += `<div class="quick-actions"><button id="qa-msg">${ic('chat')}Сообщение</button><button id="qa-mute">${ic(cc.muted ? 'bell' : 'bellOff')}${cc.muted ? 'Включить' : 'Без звука'}</button>
         <button id="qa-contact">${ic('personAdd')}${relTxt}</button></div>
@@ -1759,7 +1771,7 @@ async function openChatInfo(id) {
     }
     if (media.length) html += `<div class="section-title">Медиа</div><div class="media-grid">${media.map((m) => m.type === 'image'
       ? `<img src="${esc(src(m.fileUrl))}" data-view="${esc(m.fileUrl)}" loading="lazy">` : `<video src="${esc(src(m.fileUrl))}" preload="metadata"></video>`).join('')}</div>`;
-    if (c.type === 'private' && user) {
+    if (c.type === 'private' && user && !user.bot) {
       html += `<div class="info-list"><button class="action-row danger" id="ci-block">${ic('block')}<span class="grow">${user.blocked ? 'Разблокировать' : 'Заблокировать'}</span></button>
         <button class="action-row danger" id="ci-leave">${ic('delete')}<span class="grow">Удалить чат</span></button></div>`;
     } else if (isGroup) html += `<div class="info-list"><button class="action-row danger" id="ci-leave">${ic('logout')}<span class="grow">Покинуть ${c.type === 'channel' ? 'канал' : 'группу'}</span></button></div>`;
@@ -1781,6 +1793,7 @@ async function openChatInfo(id) {
       };
     });
     $('#qa-msg')?.addEventListener('click', () => w.close());
+    $('#ci-mem')?.addEventListener('click', () => { w.close(); setTimeout(openBotMemory, 250); });
     $('#qa-mute')?.addEventListener('click', async () => { await patchChat(id, { muted: !cc.muted }); draw(); });
     $('#qa-id')?.addEventListener('click', () => { navigator.clipboard?.writeText(user.publicId); toast('ID скопирован'); });
     $('#qa-contact')?.addEventListener('click', async () => {
@@ -1943,6 +1956,22 @@ function connectSocket() {
     if (c && (c.peer?.id === u.id || c.type === 'group')) renderChatHead();
   });
 
+  s.on('bot:status', ({ chatId, status }) => {
+    if (status === 'think' && !S.botStatus.has(chatId) && S.current === chatId && document.visibilityState === 'visible') play('botthink');
+    if (status === 'done') S.botStatus.delete(chatId); else S.botStatus.set(chatId, status);
+    const here = S.current === chatId && document.visibilityState === 'visible';
+    if (here) {
+      if (status === 'search' || status === 'fetch') play('botsearch');
+      else if (status === 'remember') { play('botremember'); burstAt($('#chat-head .avatar'), '✍️', 6); }
+    }
+    if (S.current === chatId) { renderChatHead(); renderTyping(); }
+    renderChatList();
+  });
+  s.on('chat:pruned', ({ chatId, before }) => {
+    const list = S.msgs.get(chatId); if (!list) return;
+    S.msgs.set(chatId, list.filter((m) => m.pending || m.createdAt >= before));
+    if (S.current === chatId) renderMessages();
+  });
   s.on('friends:update', (d) => { S.friends = d; updateFriendBadge(); window.__friendsRedraw?.(); });
   s.on('friends:request', (u) => {
     play('friend'); vibrate([20, 60, 20]);
@@ -1978,8 +2007,9 @@ function renderTyping() {
     return;
   }
   const rec = who.some((w) => w.kind === 'recording');
-  const label = c?.type === 'group' ? `<div class="author">${esc(who.map((w) => w.name).join(', '))}</div>` : '';
-  const html = `${label}<span class="tdots ${rec ? 'rec' : ''}">${rec ? '🎤 ' : ''}<i></i><i></i><i></i></span>`;
+  const bs = S.botStatus.get(S.current);
+  const label = bs && bs !== 'think' ? `<div class="author">Санёк ${esc(BOT_STATUS[bs])}</div>` : c?.type === 'group' ? `<div class="author">${esc(who.map((w) => w.name).join(', '))}</div>` : '';
+  const html = `${label}<span class="tdots ${rec ? 'rec' : ''} ${bs ? 'bot ' + bs : ''}">${rec ? '🎤 ' : ''}${bs === 'search' ? '<b class="radar"></b>' : ''}<i></i><i></i><i></i></span>`;
   let b = $('.typing-msg', el);
   const bottom = isAtBottom();
   if (!b || b.classList.contains('out')) { el.innerHTML = '<div class="msg-row in first last typing-msg"><div class="bubble"></div></div>'; b = $('.typing-msg', el); }
@@ -1996,6 +2026,25 @@ function updateTicks() {
     const html = ic(read ? 'checks' : 'check', 16, read ? 'read' : '');
     if (svg.outerHTML !== html) svg.outerHTML = html;
   });
+}
+
+// ─────────── Ассистент Санёк ───────────
+const BOT_STATUS = { think: 'думает', search: 'пробивает в интернете 🔎', fetch: 'читает страницу 📄', remember: 'записывает ✍️' };
+function isBotChat(c) { return !!c?.peer?.bot; }
+async function openBotMemory() {
+  const w = modal('Что Санёк помнит', '<div style="padding:30px;display:grid;place-items:center"><div class="spinner"></div></div>', { width: 440 });
+  const body = $('.modal-body', w);
+  const draw = async () => {
+    let d; try { d = await api('/api/assistant/memory'); } catch (e) { body.innerHTML = esc(e.message); return; }
+    body.innerHTML = `<div class="bot-mem-head"><div class="avatar lg bot-av"><span>😎</span></div>
+      <p>${L('Переписка с Саньком удаляется через сутки, а то, что он запомнил, хранится всегда. Можно стереть любой факт.', 'Базар с Саньком стирается через сутки, а что он запомнил — с ним навсегда. Можешь стереть что хочешь.')}</p></div>
+      ${d.facts.length ? `<div class="info-list">${d.facts.map((f, i) => `<div class="action-row mem-row" style="animation-delay:${i * 40}ms">🧠<span class="grow">${esc(f.fact)}</span><button class="icon-btn" data-forget="${f.id}" title="Забыть">${ic('delete', 20)}</button></div>`).join('')}</div>
+      <div class="info-list"><button class="action-row danger" id="mem-all">${ic('delete')}<span class="grow">Забыть всё</span></button></div>`
+    : `<div class="empty"><div class="big">🤷‍♂️</div>Пока ничего не запомнил.<br>Скажи ему «запомни, что…»</div>`}`;
+    $$('[data-forget]', body).forEach((b) => b.onclick = async () => { b.closest('.mem-row').classList.add('poof-row'); await api(`/api/assistant/memory/${b.dataset.forget}`, { method: 'DELETE' }); setTimeout(draw, 300); });
+    $('#mem-all', body)?.addEventListener('click', async () => { if (await confirmBox('Санёк забудет всё о тебе. Точно?', 'Забыть')) { await api('/api/assistant/memory/all', { method: 'DELETE' }); fx('snow'); draw(); } });
+  };
+  draw();
 }
 
 // ─────────── Уведомления ───────────
@@ -2078,7 +2127,7 @@ let notifId = 1;
 function notifyMessage(m) {
   const c = S.chats.get(m.chatId); if (!c) return;
   const visible = document.visibilityState === 'visible' && document.hasFocus();
-  if (S.current === m.chatId && visible) { play('inchat'); return; }
+  if (S.current === m.chatId && visible) { play(authorOf(m).bot || c.peer?.bot ? 'bot' : 'inchat'); return; }
   if (c.muted) return;
   // приложение свёрнуто — уведомление покажет нативный фоновый сервис (со своим звуком)
   if (!visible && isNative && NP && settings.notify && settings.bgNotify) return;
